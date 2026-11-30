@@ -2,6 +2,12 @@
 
 Turn a Google Timeline export into a travel video, entirely in the browser. No server, no account, and your location data never leaves your computer.
 
+## Example
+
+[![Trip Reel example: a month of travel around Japan and a flight to China, rendered from a Google Timeline export](docs/example.webp)](docs/example.mp4)
+
+*November 2026: 28 days and 11,888 km in a 30-second, 1080p video, using the Topographic (Esri) map. The preview above plays at double speed; [watch the full video](docs/example.mp4).*
+
 **Use it:** download `dist/TripReel.html`, open it in Chrome or Edge, and drop in your `Timeline.json`. See [`dist/README.txt`](dist/README.txt) for the full guide.
 
 ## Features
