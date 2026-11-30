@@ -27,7 +27,9 @@ WORKFLOW
   3. Photos tab   Add a zip of photos (or pick images). They pop up on the map
                   at the time and place they were taken (EXIF time + GPS).
                   HEIC works too. Use "Camera clock fix" if a camera's time
-                  was wrong.
+                  was wrong. Photos sit to the side, away from your route,
+                  and the map slides over to make room. Pause on a photo in
+                  the preview and drag it to put it anywhere you like.
   4. Music tab    Upload MP3/M4A/WAV or paste a YouTube link. Drag songs on the
                   timeline at the bottom; drag the edges to trim.
                   Note: YouTube songs play in the preview only. They can't be

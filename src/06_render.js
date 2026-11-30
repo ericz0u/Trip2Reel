@@ -31,6 +31,24 @@ TR.render = (() => {
       if (mx > lx) cam.x += (mx - lx) / Sc; else if (mx < -lx) cam.x += (mx + lx) / Sc;
       if (my > ly) cam.y += (my - ly) / Sc; else if (my < -ly) cam.y += (my + ly) / Sc;
     }
+    // photos: decide where the card goes, then slide the map so the route stays in the open
+    scene._cards = [];
+    const act = activePhotos(scene, v);
+    for (const a of act) a.lay = layout(a.e, scene, W, H, uiS, pos, hidden);
+    const lead = act.reduce((b, a) => (!b || a.k > b.k ? a : b), null);
+    if (lead && S.photoMakeRoom !== false && S.style === 'follow' && !hidden && S.photoStyle !== 'center') {
+      const r = lead.lay.rect, m = Math.min(W, H) * .06;
+      const mx = (pos.x - cam.x) * Sc + W / 2, my = (pos.y - cam.y) * Sc + H / 2;
+      if (mx > r.x - m && mx < r.x + r.w + m && my > r.y - m && my < r.y + r.h + m) {
+        const strips = [
+          { a: r.x * H, x: r.x / 2, y: null }, { a: (W - r.x - r.w) * H, x: (r.x + r.w + W) / 2, y: null },
+          { a: r.y * W, x: null, y: r.y / 2 }, { a: (H - r.y - r.h) * W, x: null, y: (r.y + r.h + H) / 2 },
+        ].sort((p, q) => q.a - p.a)[0];
+        const tx = strips.x ?? U.clamp(mx, W * .25, W * .75), ty = strips.y ?? U.clamp(my, H * .28, H * .72);
+        const k = U.smooth(lead.k);
+        cam.x -= (tx - mx) * k / Sc; cam.y -= (ty - my) * k / Sc;
+      }
+    }
     scene._lastCam = cam;
     const prov = TR.tiles.P[S.mapStyle] || TR.tiles.P.esri_street;
     const cover = TR.tiles.draw(ctx, W, H, cam, pr, S.mapStyle, opt.load !== false);
@@ -59,7 +77,7 @@ TR.render = (() => {
     }
 
     if (!hidden && M.n && v >= P.introEnd * .6) drawMarker(ctx, scene, pos, proj, uiS, v);
-    drawPhotos(ctx, scene, v, proj, W, H, uiS, opt);
+    drawPhotos(ctx, scene, act, v, proj, W, H, uiS);
     drawHUD(ctx, scene, v, t, pos, W, H, uiS, prov);
     return cover;
   }
@@ -204,58 +222,146 @@ TR.render = (() => {
     ctx.restore();
   }
 
-  function drawPhotos(ctx, scene, v, proj, W, H, uiS, opt) {
-    const { P, S } = scene;
-    const m = Math.min(W, H);
-    for (const e of P.events) {
-      if (v < e.v0 - .05 || v > e.v1 + .45) continue;
+  /* ---- photo cards: placement that avoids the route ---- */
+  const SLOTS = { tl: [0, 0], tr: [1, 0], bl: [0, 1], br: [1, 1], l: [0, .5], r: [1, .5], t: [.5, 0], b: [.5, 1], c: [.5, .5] };
+
+  // events visible at v, with k = 0..1 "presence" (ramps in before the card, out after)
+  function activePhotos(scene, v) {
+    const out = [];
+    for (const e of scene.P.events) {
+      if (v < e.v0 - .5 || v > e.v1 + .6) continue;
+      const k = Math.min(U.clamp((v - (e.v0 - .5)) / .5, 0, 1), U.clamp((e.v1 + .6 - v) / .6, 0, 1));
+      out.push({ e, k });
+    }
+    return out;
+  }
+
+  function cardDims(ph, cs, style) {
+    const ar = ph.w && ph.h ? ph.w / ph.h : 4 / 3;
+    const iw = ar >= 1 ? cs : cs * ar, ih = ar >= 1 ? cs / ar : cs;
+    const pol = style !== 'clean' && style !== 'center';
+    const b = pol ? cs * .04 : 0, cap = pol ? cs * .13 : 0;
+    return { w: iw + b * 2, h: ih + b * 2 + cap, iw, ih, b, cap, pol };
+  }
+
+  function groupSize(e, S, W, H) {
+    const m = Math.min(W, H), land = W >= H;
+    let cs = m * (S.photoStyle === 'center' ? .72 : .42) * (+S.photoSize || 1);
+    let w = 0, h = 0;
+    for (const it of e.items) { const d = cardDims(it.p, cs, S.photoStyle); w = Math.max(w, d.w); h = Math.max(h, d.h); }
+    const maxW = W * (S.photoStyle === 'center' ? .9 : land ? .42 : .84), maxH = H * (S.photoStyle === 'center' ? .86 : land ? .76 : .42);
+    const f = Math.min(1, maxW / w, maxH / h);
+    return { cs: cs * f, w: w * f + m * .03, h: h * f + m * .03 }; // + room for stacked cards
+  }
+
+  function groupPlacement(e) {
+    for (const it of e.items) if (it.p.pos || (it.p.place && it.p.place !== 'auto')) return it.p;
+    return null;
+  }
+
+  function layout(e, scene, W, H, uiS, pos, hidden) {
+    const S = scene.S, own = groupPlacement(e);
+    const key = [W, H, S.photoPos, S.photoSize, S.photoStyle, S.hudDate, own && JSON.stringify([own.pos, own.place])].join('|');
+    if (e._lay && e._lay.key === key) return e._lay;
+    const m = Math.min(W, H), pad = m * .04, sz = groupSize(e, S, W, H);
+    const rectFor = (fx, fy) => ({ x: pad + fx * (W - 2 * pad - sz.w), y: pad + fy * (H - 2 * pad - sz.h), w: sz.w, h: sz.h });
+    let rect, slot = null;
+    if (S.photoStyle === 'center') rect = rectFor(.5, .5);
+    else if (own && own.pos) {
+      rect = { x: own.pos.fx * W - sz.w / 2, y: own.pos.fy * H - sz.h / 2, w: sz.w, h: sz.h };
+      rect.x = U.clamp(rect.x, 0, W - sz.w); rect.y = U.clamp(rect.y, 0, H - sz.h);
+    } else {
+      const want = (own && own.place) || S.photoPos || 'auto';
+      if (want !== 'auto' && SLOTS[want]) { slot = want; rect = rectFor(...SLOTS[want]); }
+      else { slot = bestSlot(e, scene, W, H, uiS, sz, rectFor); rect = rectFor(...SLOTS[slot]); }
+    }
+    return (e._lay = { key, rect, slot, cs: sz.cs });
+  }
+
+  // score each slot by how much of the route / marker / overlays it would hide
+  function bestSlot(e, scene, W, H, uiS, sz, rectFor) {
+    const { M, P, S } = scene, m = Math.min(W, H), land = W >= H;
+    const vm = (e.v0 + e.v1) / 2, cam = scene.cam.at(vm), pr = uiS * (+S.labelScale || 1), Sc = 256 * pr * 2 ** cam.z;
+    const pos = TR.model.posAt(M, P.realTime(vm));
+    const cell = m * .025, cols = Math.ceil(W / cell), rows = Math.ceil(H / cell), grid = new Uint8Array(cols * rows);
+    const mark = (x, y) => { if (x >= 0 && y >= 0 && x < W && y < H) grid[(y / cell | 0) * cols + (x / cell | 0)] = 1; };
+    const sx = i => (M.X[i] - cam.x) * Sc + W / 2, sy = i => (M.Y[i] - cam.y) * Sc + H / 2;
+    // route already drawn plus a little of what comes next
+    const kEnd = Math.min(M.n - 1, TR.model.posAt(M, P.realTime(Math.min(P.D, e.v1 + 3))).k + 1);
+    for (let i = 1; i <= kEnd; i++) {
+      const x0 = sx(i - 1), y0 = sy(i - 1), x1 = sx(i), y1 = sy(i);
+      if ((x0 < 0 && x1 < 0) || (y0 < 0 && y1 < 0) || (x0 > W && x1 > W) || (y0 > H && y1 > H)) continue;
+      const n = Math.min(400, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / cell));
+      for (let j = 0; j <= n; j++) mark(x0 + (x1 - x0) * j / (n || 1), y0 + (y1 - y0) * j / (n || 1));
+    }
+    const mx = (pos.x - cam.x) * Sc + W / 2, my = (pos.y - cam.y) * Sc + H / 2;
+    const ov = (r, q) => Math.max(0, Math.min(r.x + r.w, q.x + q.w) - Math.max(r.x, q.x)) * Math.max(0, Math.min(r.y + r.h, q.y + q.h) - Math.max(r.y, q.y)) / (q.w * q.h);
+    const hud = { x: 0, y: 0, w: 560 * uiS, h: 230 * uiS }, title = { x: 0, y: H - 190 * uiS, w: W * .55, h: 190 * uiS };
+    const ph = e.items[0].p, pinX = (ph.px + Math.round(cam.x - ph.px) - cam.x) * Sc + W / 2, pinY = (ph.py - cam.y) * Sc + H / 2;
+    const cands = land ? ['r', 'tr', 'br', 'l', 'bl', 'tl'] : ['t', 'b', 'tr', 'br', 'tl', 'bl'];
+    let best = cands[0], bc = Infinity;
+    cands.forEach((k, idx) => {
+      const r = rectFor(...SLOTS[k]);
+      let c = 0;
+      for (let y = Math.floor(r.y / cell); y < Math.min(rows, Math.ceil((r.y + r.h) / cell)); y++)
+        for (let x = Math.floor(r.x / cell); x < Math.min(cols, Math.ceil((r.x + r.w) / cell)); x++) c += grid[y * cols + x];
+      const g = m * .06;
+      if (mx > r.x - g && mx < r.x + r.w + g && my > r.y - g && my < r.y + r.h + g) c += S.style === 'follow' && S.photoMakeRoom !== false ? 25 : 300;
+      if (pinX > r.x && pinX < r.x + r.w && pinY > r.y && pinY < r.y + r.h) c += 40;
+      if (S.hudDate || S.hudTime || S.hudKm) c += 120 * ov(r, hud);
+      if (S.hudAreas) c += 40 * ov(r, title);
+      c += idx * .5; // mild preference order
+      if (c < bc) { bc = c; best = k; }
+    });
+    return best;
+  }
+
+  function drawPhotos(ctx, scene, act, v, proj, W, H, uiS) {
+    const S = scene.S, m = Math.min(W, H);
+    for (const { e, lay } of act) {
+      if (v < e.v0 - .05) continue;
       const out = U.clamp((v - e.v1) / .45, 0, 1);
-      const shown = e.items.filter(it => v >= it.vs);
-      const vis = shown.slice(-4);
-      const ph0 = e.items[0].p;
-      const cam = scene.cam.at(v);
+      const vis = e.items.filter(it => v >= it.vs).slice(-4);
+      if (!vis.length) continue;
+      const r = lay.rect, cx = r.x + r.w / 2, cy = r.y + r.h / 2, cs = lay.cs;
+      // pin + leader line to the nearest edge of the card
+      const ph0 = e.items[0].p, cam = scene._lastCam;
       let [px, py] = proj(ph0.px + Math.round(cam.x - ph0.px), ph0.py);
-      const pinOn = px > 0 && py > 0 && px < W && py < H;
-      px = U.clamp(px, m * .06, W - m * .06); py = U.clamp(py, m * .06, H - m * .06);
-      const cs = m * .42 * (+S.photoSize || 1);
-      // card slot: above the pin if it fits, else below; clamp inside frame
-      const pad = m * .035;
-      let cx = px + cs * .18, cy = py - cs * .62;
-      if (cy - cs * .62 < pad) cy = py + cs * .66;
-      cx = U.clamp(cx, pad + cs * .55, W - pad - cs * .55);
-      cy = U.clamp(cy, pad + cs * .6, H - pad - cs * .62);
-      if (S.photoStyle === 'center') { cx = W / 2; cy = H / 2; }
-      // leader line + pin
+      const pinOn = px > 0 && py > 0 && px < W && py < H && !(px > r.x && px < r.x + r.w && py > r.y && py < r.y + r.h);
+      const inA0 = U.clamp((v - e.v0) / .35, 0, 1);
       if (pinOn && S.photoStyle !== 'center') {
-        ctx.globalAlpha = 1 - out;
+        const ex = U.clamp(px, r.x + m * .02, r.x + r.w - m * .02), ey = U.clamp(py, r.y + m * .02, r.y + r.h - m * .02);
+        ctx.globalAlpha = inA0 * (1 - out);
         ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.lineWidth = 2.5 * uiS;
-        ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(cx, cy); ctx.stroke();
+        ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = 4 * uiS;
+        ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(ex, ey); ctx.stroke();
+        ctx.shadowColor = 'transparent';
         ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(px, py, 6 * uiS, 0, 7); ctx.fill();
         ctx.fillStyle = '#ff5a4e'; ctx.beginPath(); ctx.arc(px, py, 3.5 * uiS, 0, 7); ctx.fill();
       }
+      if (S.photoStyle === 'center') { ctx.globalAlpha = .45 * inA0 * (1 - out); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); }
+      // gentle entrance: fade + slide in from the side the card sits on
+      const dirX = Math.sign(cx - W / 2), dirY = Math.sign(cy - H / 2);
       vis.forEach((it, idx) => {
         const depth = vis.length - 1 - idx; // 0 = top
-        const inA = U.clamp((v - it.vs) / .32, 0, 1);
-        const pop = 1 - (1 - inA) ** 3 + Math.sin(inA * Math.PI) * .06;
-        const sc = (.55 + .45 * pop) * (1 - depth * .04) * (1 - out * .15);
-        const rot = ((it.p.rot ?? 0) * (depth ? 1 : .35)) + depth * .03 * (idx % 2 ? 1 : -1);
+        const inA = U.clamp((v - it.vs) / .4, 0, 1), ease = 1 - (1 - inA) ** 3;
+        const slide = (1 - ease) * m * .05 + out * m * .03;
+        const rot = (it.p.rot ?? 0) * (depth ? 1 : .35) + depth * .035 * (idx % 2 ? 1 : -1);
         ctx.save();
-        ctx.globalAlpha = Math.min(inA * 1.4, 1) * (1 - out) * (depth ? .92 : 1);
-        ctx.translate(cx + depth * cs * .035, cy - depth * cs * .02); ctx.rotate(rot); ctx.scale(sc, sc);
+        ctx.globalAlpha = Math.min(inA * 1.6, 1) * (1 - out) * (depth ? .95 : 1);
+        ctx.translate(cx - depth * m * .012 * (dirX || 1) + dirX * slide, cy - depth * m * .01 + dirY * slide * .6);
+        ctx.rotate(rot); const sc = (.94 + .06 * ease) * (1 - depth * .03); ctx.scale(sc, sc);
         card(ctx, it.p, cs, uiS, scene, S.photoStyle);
         ctx.restore();
       });
       ctx.globalAlpha = 1;
+      scene._cards.push({ x: r.x, y: r.y, w: r.w, h: r.h, e });
     }
   }
 
   function card(ctx, ph, cs, uiS, scene, style) {
     const bmp = scene.getBitmap(ph) || ph.thumb;
-    const ar = ph.w && ph.h ? ph.w / ph.h : 4 / 3;
-    let iw = ar >= 1 ? cs : cs * ar, ih = ar >= 1 ? cs / ar : cs;
-    const polaroid = style !== 'clean';
-    const b = polaroid ? cs * .04 : 0, cap = polaroid ? cs * .13 : 0;
-    const w = iw + b * 2, h = ih + b * 2 + cap;
+    const { iw, ih, b, cap, w, h, pol: polaroid } = cardDims(ph, cs, style);
     ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = 28 * uiS; ctx.shadowOffsetY = 10 * uiS;
     ctx.fillStyle = polaroid ? '#fbfaf7' : '#111';
     rr(ctx, -w / 2, -h / 2, w, h, polaroid ? 4 * uiS : 14 * uiS); ctx.fill();

@@ -1,6 +1,7 @@
 /* ---------- studio UI ---------- */
 TR.app = (() => {
   const $ = s => document.querySelector(s), U = TR.u, esc = U.esc;
+  const PHOTO_POS = [['auto', 'Automatic: away from the route'], ['r', 'Right'], ['l', 'Left'], ['t', 'Top'], ['b', 'Bottom'], ['tr', 'Top right'], ['tl', 'Top left'], ['br', 'Bottom right'], ['bl', 'Bottom left']];
   const DEF = {
     res: '1920x1080', fps: 30, duration: 90, quality: 'high',
     from: '', to: '',
@@ -10,7 +11,7 @@ TR.app = (() => {
     marker: 'icon', markerSize: 1, stopDots: false,
     title: 'My travels', subtitle: '', intro: 2.5, outro: 3,
     hudDate: true, hudTime: true, hudMode: true, hudKm: true, hudAreas: true,
-    photoHold: 2.6, photoSize: 1, photoStyle: 'polaroid', keepPins: true, photoGroupMin: 20, photoShift: 0, photoGps: true,
+    photoHold: 2.6, photoSize: 1, photoStyle: 'polaroid', photoPos: 'auto', photoMakeRoom: true, keepPins: true, photoGroupMin: 20, photoShift: 0, photoGps: true,
     zoneStyle: 'none',
   };
   const st = { data: null, M: null, P: null, cam: null, scene: null, S: { ...DEF }, edits: {}, zones: [], names: {}, v: 0, playing: false, dirty: true, tlZoom: 1, open: new Set(), pendingFit: null };
@@ -79,6 +80,9 @@ TR.app = (() => {
     { g: 'How photos appear' },
     { k: 'photoHold', l: 'Time on screen', t: 'range', min: 1, max: 6, step: .1, f: v => (+v).toFixed(1) + 's', lv: 'pace' },
     { k: 'photoStyle', l: 'Style', t: 'select', lv: 'draw', o: [['polaroid', 'Polaroid pinned to the map'], ['clean', 'Clean card pinned to the map'], ['center', 'Large, centred']] },
+    { k: 'photoPos', l: 'Position', t: 'select', lv: 'draw', o: [['auto', 'Automatic: away from the route'], ['r', 'Right'], ['l', 'Left'], ['t', 'Top'], ['b', 'Bottom'], ['tr', 'Top right'], ['tl', 'Top left'], ['br', 'Bottom right'], ['bl', 'Bottom left']], show: S => S.photoStyle !== 'center' },
+    { k: 'photoMakeRoom', l: 'Slide the map aside so the route stays visible', t: 'check', lv: 'draw', show: S => S.photoStyle !== 'center' },
+    { t: 'html', h: '<div class="hint">Tip: pause on a photo in the preview and drag it anywhere. That spot sticks for that photo, and each photo’s position can also be set in the list below.</div>', show: S => S.photoStyle !== 'center' },
     { k: 'photoSize', l: 'Size', t: 'range', min: .6, max: 1.8, step: .05, f: v => Math.round(v * 100) + '%', lv: 'draw' },
     { k: 'keepPins', l: 'Leave photo pins on map', t: 'check', lv: 'draw' },
     { k: 'photoGroupMin', l: 'Group photos within', t: 'range', min: 1, max: 120, step: 1, f: v => v + ' min', lv: 'pace' },
@@ -303,7 +307,8 @@ TR.app = (() => {
     const row = p => `<div class="ph ${p.enabled ? '' : 'off'}" data-pid="${p.id}"><img src="${p.thumbUrl}" alt="" ${p.inRange ? `data-seekt="${p.t}"` : ''}>
       <div><div class="pn">${p.t != null ? TR.time.fmtDate(p.t, { month: 'short', day: 'numeric' }) + ' ' + TR.time.fmtTime(p.t) : 'No date'} · ${esc(p.name)}</div>
       <div class="pn ${/unreliable|none/.test(p.src) ? 'warn' : ''}">${esc(p.src)}${p.gps ? ' · GPS' : ''}${p.private ? ' · in privacy zone' : ''}</div>
-      <input type="text" data-cap="${p.id}" value="${esc(p.caption)}" placeholder="Caption (optional)"></div>
+      <input type="text" data-cap="${p.id}" value="${esc(p.caption)}" placeholder="Caption (optional)">
+      ${p.inRange ? `<select data-ppos="${p.id}" style="min-height:30px;padding:3px 6px;font-size:13px;margin-top:4px" aria-label="Position">${p.pos ? '<option value="custom" selected>Where I dragged it</option>' : ''}${PHOTO_POS.map(([k, l]) => `<option value="${k}" ${!p.pos && (p.place || 'auto') === k ? 'selected' : ''}>${k === 'auto' ? 'Position: as set above' : l}</option>`).join('')}</select>` : ''}</div>
       <div><input type="checkbox" data-en="${p.id}" ${p.enabled ? 'checked' : ''} title="Show in video"><br><button class="x" data-rm="${p.id}" aria-label="Remove photo">×</button></div></div>`;
     el.innerHTML = `<div class="grp">On the timeline (${placed.length})</div>${placed.map(row).join('') || '<div class="hint">None yet.</div>'}` +
       (other.length ? `<div class="grp">Not placed (${other.length})</div><div class="hint">These were taken outside the selected dates, or have no date. Try the camera clock fix if they're off by hours.</div>${other.map(row).join('')}` : '');
@@ -680,9 +685,17 @@ TR.app = (() => {
     });
     // photos pane
     $('#photos').addEventListener('change', e => {
-      const id = e.target.dataset.cap || e.target.dataset.en; if (!id) return;
+      const id = e.target.dataset.cap || e.target.dataset.en || e.target.dataset.ppos; if (!id) return;
       const p = TR.photos.list.find(p => p.id === id); if (!p) return;
-      if (e.target.dataset.cap) { p.caption = e.target.value; st.dirty = true; }
+      if (e.target.dataset.ppos) {
+        if (e.target.value === 'custom') return;
+        // a position applies to the photo's whole group on screen
+        const ev = st.P.events.find(ev => ev.items.some(it => it.p === p));
+        for (const it of ev ? ev.items : [{ p }]) { delete it.p.pos; it.p.place = e.target.value; }
+        st.dirty = true; renderPhotos();
+        if (ev) seek(ev.v0 + .6);
+      }
+      else if (e.target.dataset.cap) { p.caption = e.target.value; st.dirty = true; }
       else { p.enabled = e.target.checked; rebuildPace(); }
     });
     $('#photos').addEventListener('click', e => { const id = e.target.dataset.rm; if (id) { TR.photos.remove(id); rebuildPace(); renderPhotos(); } });
@@ -773,6 +786,27 @@ TR.app = (() => {
       else if (e.code === 'Home') seek(0);
     });
     zoneMapEvents();
+
+    // drag a photo card in the preview to place it
+    const toCanvas = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height }; };
+    const cardAt = p => { const cs = (st.scene && st.scene._cards) || []; for (let i = cs.length - 1; i >= 0; i--) { const c = cs[i]; if (p.x >= c.x && p.x <= c.x + c.w && p.y >= c.y && p.y <= c.y + c.h) return c; } return null; };
+    let pdrag = null;
+    cv.addEventListener('pointerdown', e => {
+      const p = toCanvas(e), c = cardAt(p); if (!c) return;
+      if (st.playing) pause();
+      cv.setPointerCapture(e.pointerId); cv.style.cursor = 'grabbing';
+      pdrag = { c, dx: p.x - (c.x + c.w / 2), dy: p.y - (c.y + c.h / 2), moved: false };
+    });
+    cv.addEventListener('pointermove', e => {
+      const p = toCanvas(e);
+      if (!pdrag) { cv.style.cursor = cardAt(p) ? 'grab' : ''; return; }
+      pdrag.moved = true;
+      const fx = U.clamp((p.x - pdrag.dx) / cv.width, 0, 1), fy = U.clamp((p.y - pdrag.dy) / cv.height, 0, 1);
+      for (const it of pdrag.c.e.items) { it.p.pos = { fx, fy }; delete it.p.place; }
+      st.dirty = true;
+    });
+    const endDrag = () => { if (!pdrag) return; cv.style.cursor = 'grab'; if (pdrag.moved) renderPhotos(); pdrag = null; };
+    cv.addEventListener('pointerup', endDrag); cv.addEventListener('pointercancel', endDrag);
   }
 
   function init() {
