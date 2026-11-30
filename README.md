@@ -1,6 +1,6 @@
 # Trip Reel
 
-Turn a Google Timeline export into a travel video, entirely in the browser. No server, no account, and your location data never leaves your computer.
+Turn a Google Timeline export into a travel video, entirely in the browser. 
 
 ## Example
 
