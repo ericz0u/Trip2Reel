@@ -20,12 +20,23 @@ TR.MODE_INFO = {
 TR.model = (() => {
   const G = TR.geo, U = TR.u;
 
-  function build(data, from = -Infinity, to = Infinity) {
+  const keyOf = (t, lat, lon) => t + '|' + lat.toFixed(5) + ',' + lon.toFixed(5);
+  const GROUND = 450; // km/h: nothing on the ground goes faster
+
+  // fixes: {del:{key:1}, move:{key:[lat,lon]}, keep:{key:1}, mode:[{t0,t1,mode}]}
+  function build(data, from = -Infinity, to = Infinity, fixes = {}) {
+    const fDel = fixes.del || {}, fMove = fixes.move || {}, fKeep = fixes.keep || {}, fMode = fixes.mode || [];
     const segs = data.segs.filter(s => s.t1 > from && s.t0 < to);
     const raw = data.pts;
     const rawT = raw.map(p => p.t);
     const out = [];
-    const push = (t, lat, lon, m) => { if (t >= from && t <= to) out.push({ t, lat, lon, m }); };
+    const push = (t, lat, lon, m) => {
+      if (t < from || t > to) return;
+      const key = keyOf(t, lat, lon);
+      if (fDel[key]) return;
+      const mv = fMove[key];
+      out.push(mv ? { t, lat: mv[0], lon: mv[1], m, key, moved: true } : { t, lat, lon, m, key });
+    };
     let cur = from === -Infinity ? -Infinity : from;
 
     const rawBetween = (a, b, mode) => { // raw points with a < t < b
@@ -69,22 +80,24 @@ TR.model = (() => {
       P.push(p);
     }
 
-    // drop GPS spikes: a point far away from both neighbours that are close to each other
+    // drop points the rest of the track contradicts: an impossible jump away from where you were,
+    // after which the readings carry on from the old place (bad activity start/end, GPS glitches)
+    const feas = (a, b) => { const d = G.dist(a.lat, a.lon, b.lat, b.lon) / 1000, h = Math.max((b.t - a.t) / 36e5, 1 / 3600); return d < 3 || d / h <= GROUND; };
+    const dropped = [];
     for (let pass = 0; pass < 2; pass++) {
-      for (let i = 1; i < P.length - 1; i++) {
-        const a = P[i - 1], p = P[i], b = P[i + 1];
-        if (p.m === 'flight') continue;
-        const dap = G.dist(a.lat, a.lon, p.lat, p.lon), dpb = G.dist(p.lat, p.lon, b.lat, b.lon), dab = G.dist(a.lat, a.lon, b.lat, b.lon);
-        const v = dap / 1000 / Math.max((p.t - a.t) / 36e5, 1e-4);
-        if (dap > 20e3 && dpb > 20e3 && dab < .4 * Math.min(dap, dpb) && v > 400) { P.splice(i, 1); i--; continue; }
-        // short excursions of a few bogus points at impossible speed
-        if (dap > 50e3 && v > 1000) {
-          for (let j = i + 1; j < Math.min(P.length, i + 8); j++) {
-            if (P[j].m === 'flight') break;
-            if (G.dist(a.lat, a.lon, P[j].lat, P[j].lon) < .3 * dap) { P.splice(i, j - i); i--; break; }
-          }
+      const keep = [];
+      for (let i = 0; i < P.length; i++) {
+        const p = P[i], a = keep[keep.length - 1];
+        if (!a || p.m === 'flight' || a.m === 'flight' || fKeep[p.key] || feas(a, p)) { keep.push(p); continue; }
+        let outlier = false;
+        for (let j = i + 1; j < Math.min(P.length, i + 12); j++) {
+          const q = P[j];
+          if (q.m === 'flight' || q.t - p.t > 6 * 36e5) break;
+          if (G.dist(a.lat, a.lon, q.lat, q.lon) < G.dist(p.lat, p.lon, q.lat, q.lon) && feas(a, q)) { outlier = true; break; }
         }
+        if (outlier) dropped.push(p); else keep.push(p);
       }
+      P.length = 0; P.push(...keep);
     }
 
     // insert great-circle arcs for big unexplained jumps (missing data / unlabelled flights)
@@ -132,13 +145,38 @@ TR.model = (() => {
     if (n) PM[n - 1] = n > 1 ? PM[n - 2] : 0;
 
     // legs = runs of identical pair modes
-    const legs = [];
-    for (let k = 0; k < n - 1;) {
-      let j = k; while (j + 1 < n - 1 && PM[j + 1] === PM[k]) j++;
-      const mode = TR.MODES[PM[k]];
-      legs.push({ i0: k, i1: j + 1, mode, jump: !!Q[k + 1].jump, t0: T[k], t1: T[j + 1], km: KM[j + 1] - KM[k], min: (T[j + 1] - T[k]) / 60000 });
-      k = j + 1;
+    const runs = () => {
+      const L = [];
+      for (let k = 0; k < n - 1;) {
+        let j = k; while (j + 1 < n - 1 && PM[j + 1] === PM[k]) j++;
+        const mode = TR.MODES[PM[k]];
+        L.push({ i0: k, i1: j + 1, mode, jump: !!Q[k + 1].jump, t0: T[k], t1: T[j + 1], km: KM[j + 1] - KM[k], min: (T[j + 1] - T[k]) / 60000 });
+        k = j + 1;
+      }
+      return L;
+    };
+    let legs = runs();
+    // "walking" at train speed: Google mislabelled it
+    let relabeled = 0;
+    for (const l of legs) {
+      if (!['walk', 'run', 'cycle'].includes(l.mode) || l.km < 3) continue;
+      const kmh = l.km / Math.max(l.min / 60, 1e-3);
+      if (kmh > 35) { const m = TR.MODES.indexOf(kmh >= 120 ? 'train' : 'other'); for (let k = l.i0; k < l.i1; k++) PM[k] = m; relabeled++; }
     }
+    // the user's own corrections win
+    for (const f of fMode) { const m = TR.MODES.indexOf(f.mode); if (m < 0) continue; for (let k = 0; k < n - 1; k++) if (T[k] >= f.t0 && T[k + 1] <= f.t1) PM[k] = m; }
+    if (relabeled || fMode.length) legs = runs();
+
+    // things worth a second look: no-data jumps and impossible ground speeds
+    const issues = [];
+    for (const l of legs) if (l.mode === 'gap') issues.push({ t0: l.t0, t1: l.t1, kind: 'gap', km: l.km });
+    for (let k = 0; k < n - 1; k++) {
+      const m = TR.MODES[PM[k]]; if (m === 'flight' || m === 'gap' || m === 'stop') continue;
+      const km = KM[k + 1] - KM[k], h = Math.max((T[k + 1] - T[k]) / 36e5, 1 / 3600);
+      if (km > 20 && km / h > GROUND) issues.push({ t0: T[k], t1: T[k + 1], kind: 'fast', km });
+    }
+    for (const d of dropped) issues.push({ t0: d.t, t1: d.t, kind: 'dropped', key: d.key, lat: d.lat, lon: d.lon });
+    issues.sort((a, b) => a.t0 - b.t0);
 
     // chapters: split at flights and long ground journeys
     const chapters = [];
@@ -205,7 +243,7 @@ TR.model = (() => {
     }
 
     return {
-      n, T, X, Y, LAT, LON, KM, PM, legs, chapters, stops, chunks, CH,
+      n, T, X, Y, LAT, LON, KM, PM, legs, chapters, stops, chunks, CH, KEY: Q.map(q => q.jump ? null : q.key), issues, dropped,
       bbox: [bx0, by0, bx1, by1], t0: n ? T[0] : 0, t1: n ? T[n - 1] : 0,
       flights: legs.filter(l => l.mode === 'flight').length,
     };

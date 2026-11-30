@@ -154,6 +154,19 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 .sumgrid b{display:block;font-size:17px}
 .sumgrid span{color:var(--mut);font-size:12px}
 #ex-prev{width:100%;max-height:300px;object-fit:contain;background:#000;border-radius:8px;display:block}
+dialog.wide{max-width:min(1240px,96vw)}
+.fx{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:14px}
+#fxmap{width:100%;height:min(64vh,620px);display:block;border-radius:10px;touch-action:none;background:#dfe6ec}
+.fx-side{max-height:min(70vh,680px);overflow:auto}
+.fl{display:grid;grid-template-columns:8px 1fr 132px;gap:8px;align-items:center;padding:7px 4px;border-top:1px solid var(--line);font-size:13px;cursor:pointer;border-radius:6px}
+.fl:hover,.fl.hi{background:var(--p2)}
+.fl .sw{width:8px;height:28px;border-radius:4px}
+.fl select{min-height:30px;padding:3px 6px;font-size:13px}
+.fl small{display:block;color:var(--mut)}
+.fx-sel{min-height:38px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.rm{display:flex;justify-content:space-between;align-items:center;font-size:13px;padding:4px 0;color:var(--mut)}
+.fixbtn{margin-left:8px;padding:2px 8px;min-height:24px;font-size:12px;font-weight:500}
+@media(max-width:900px){.fx{grid-template-columns:1fr}}
 #zmap{width:100%;height:min(60vh,560px);display:block;border-radius:10px;cursor:crosshair;touch-action:none;background:#dfe6ec}
 @media(max-width:1000px){.app{grid-template-columns:320px 1fr}}
 @media(max-width:760px){body{overflow:auto;height:auto;display:block}.app{display:flex;flex-direction:column-reverse}.side{border-right:0}.view{height:56vw;min-height:240px}.tl{grid-template-columns:70px 1fr}.sumgrid{grid-template-columns:repeat(2,1fr)}}
@@ -181,6 +194,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
       <section class="pane on" id="p-areas">
         <div class="hint" id="areas-empty">Your trip is split into places, with flights in between. Each place can get its own pace and its own song.</div>
         <button class="btn sm wide" id="b-geocode">Name places automatically (uses OpenStreetMap)</button>
+        <div id="issues"></div>
         <div id="areas"></div>
       </section>
       <section class="pane" id="p-video"><div id="ctl-video"></div></section>
@@ -241,6 +255,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
       <span class="tc" id="tc">0:00.0 / 0:00.0</span>
       <span class="rt" id="rt"></span>
       <span class="busy" id="busy"></span>
+      <button class="btn sm" id="b-fix" title="Correct the route for the day shown in the preview" disabled>Fix route</button>
     </div>
   </main>
 </div>
@@ -279,6 +294,24 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
     <button class="btn" id="ex-disk" hidden>Save to a folder…</button>
     <button class="btn primary" id="ex-go">Render video</button>
   </div>
+</dialog>
+
+<dialog id="dlg-fix" class="wide">
+  <div class="dh"><h2 id="fx-title">Fix route</h2><button class="x" data-close aria-label="Close">×</button></div>
+  <div class="db fx">
+    <div class="fx-map">
+      <canvas id="fxmap" width="900" height="600"></canvas>
+      <div class="hint">Click a dot to select it · Shift-drag a box to select several · Drag a dot to move it · Delete removes the selection · Grey crosses are removed points: click one to put it back</div>
+    </div>
+    <div class="fx-side">
+      <div id="fx-sel" class="fx-sel"></div>
+      <div class="grp">Journeys this day</div><div id="fx-legs"></div>
+      <div id="fx-iss"></div>
+      <div class="grp">Removed points</div><div id="fx-rem"></div>
+      <button class="btn sm wide" id="fx-reset">Undo all my fixes for this day</button>
+    </div>
+  </div>
+  <div class="df"><button class="btn" id="fx-prev">‹ Previous day</button><button class="btn" id="fx-next">Next day ›</button><button class="btn" id="fx-nextiss">Next problem ›</button><span style="flex:1"></span><button class="btn primary" data-close>Done</button></div>
 </dialog>
 
 <dialog id="dlg-map">

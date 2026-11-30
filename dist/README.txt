@@ -39,6 +39,14 @@ WORKFLOW
                   timeline at the bottom; drag the edges to trim.
                   Note: YouTube songs play in the preview only. They can't be
                   recorded into the exported file.
+  Fix route       Timelines have mistakes (a train ride logged as walking, a
+                  point in the wrong city). Glitches that the rest of the track
+                  contradicts are removed automatically. For anything else,
+                  pause the preview and click "Fix route" (or use the button
+                  on a day in the Places tab): remove or drag bad points,
+                  change the transport for any journey, or put back points
+                  that were removed. "Next problem" jumps between spots that
+                  look wrong. Fixes are remembered.
   5. Privacy tab  Hide the area around your home: the route disappears inside
                   the circle and the camera stays zoomed out there.
   Export video    Renders an MP4 (H.264). For long or 4K videos use

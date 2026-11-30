@@ -17,6 +17,7 @@ Turn a Google Timeline export into a travel video, entirely in the browser. No s
 - Landscape or portrait, preset or custom aspect ratios (9:16, 4:5, 21:9, 2.39:1…), 720p to 4K, 24–60 fps, any length
 - Photos from a zip appear on the map at the time and place they were taken (EXIF time and GPS, HEIC supported)
 - Studio: places list, per-place pace and skip, multi-track timeline, music per section (audio files; YouTube in the preview only)
+- Route fixing: automatic removal of contradicted GPS points, plus an editor to remove or drag points and change transport modes
 - Privacy zones hide the route near home and keep the camera zoomed out there
 - Frame-accurate MP4 export via WebCodecs, with H.264 video and AAC or Opus audio
 

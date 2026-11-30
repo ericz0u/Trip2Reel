@@ -14,8 +14,8 @@ TR.app = (() => {
     photoHold: 2.6, photoSize: 1, photoStyle: 'polaroid', photoPos: 'auto', photoMakeRoom: true, keepPins: true, photoGroupMin: 20, photoShift: 0, photoGps: true,
     zoneStyle: 'none',
   };
-  const st = { data: null, M: null, P: null, cam: null, scene: null, S: { ...DEF }, edits: {}, zones: [], names: {}, v: 0, playing: false, dirty: true, tlZoom: 1, open: new Set(), pendingFit: null };
-  try { const sv = JSON.parse(localStorage.getItem('tripreel.v1') || '{}'); Object.assign(st.S, sv.S || {}); st.edits = sv.edits || {}; st.zones = sv.zones || []; st.names = sv.names || {}; } catch (e) { }
+  const st = { data: null, M: null, P: null, cam: null, scene: null, S: { ...DEF }, edits: {}, zones: [], names: {}, v: 0, playing: false, dirty: true, tlZoom: 1, open: new Set(), pendingFit: null, fixes: { del: {}, move: {}, keep: {}, mode: [] } };
+  try { const sv = JSON.parse(localStorage.getItem('tripreel.v1') || '{}'); Object.assign(st.S, sv.S || {}); st.edits = sv.edits || {}; st.zones = sv.zones || []; st.names = sv.names || {}; if (sv.fixes) Object.assign(st.fixes, sv.fixes); } catch (e) { }
   // output shape: orientation × aspect ratio × resolution -> pixel size (st.S.res)
   const RATIOS = { '16:9': 16 / 9, '3:2': 1.5, '4:3': 4 / 3, '5:4': 1.25, '2:1': 2, '21:9': 21 / 9, '1:1': 1 };
   function deriveRes() {
@@ -51,7 +51,7 @@ TR.app = (() => {
   if (!TR.tiles.P[st.S.mapStyle] || (TR.tiles.P[st.S.mapStyle].needsKey && !st.S.cartoKey)) st.S.mapStyle = 'esri_street';
   TR.tiles.setKey(st.S.cartoKey.trim());
   let saveT = null;
-  const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem('tripreel.v1', JSON.stringify({ S: st.S, edits: st.edits, zones: st.zones, names: st.names })); } catch (e) { } }, 400); };
+  const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem('tripreel.v1', JSON.stringify({ S: st.S, edits: st.edits, zones: st.zones, names: st.names, fixes: st.fixes })); } catch (e) { } }, 400); };
   const busy = t => { $('#busy').textContent = t || ''; };
   const AREA_COL = ['#ff8f6b', '#f2c14e', '#7bd389', '#5ec2e0', '#a78bfa', '#f78fb3', '#9ad0c2', '#ffd29d'];
   const aspect = () => { const [w, h] = st.S.res.split('x').map(Number); return w / h; };
@@ -199,7 +199,7 @@ TR.app = (() => {
     // interpret dates in the trip's local time
     if (from != null) from -= TR.time.offAt(from) * 60000;
     if (to != null) to = to + 864e5 - 1 - TR.time.offAt(to) * 60000;
-    st.M = TR.model.build(d, from ?? -Infinity, to ?? Infinity);
+    st.M = TR.model.build(d, from ?? -Infinity, to ?? Infinity, st.fixes);
     rebuildPace();
     updateMeta();
   }
@@ -280,7 +280,7 @@ TR.app = (() => {
         TR.time.tzList = data.tz;
         st.data = data;
         $('#drop').hidden = true;
-        $('#b-export').disabled = false;
+        $('#b-export').disabled = false; $('#b-fix').disabled = false;
         // date pickers bounds
         document.querySelectorAll('[data-k="from"],[data-k="to"]').forEach(i => { i.min = TR.time.dayKey(data.tMin); i.max = TR.time.dayKey(data.tMax); });
         if (st.S.from && st.S.from > TR.time.dayKey(data.tMax)) st.S.from = '';
@@ -304,8 +304,13 @@ TR.app = (() => {
   }
 
   /* ----- Places pane ----- */
+  const realIssues = () => st.M ? st.M.issues.filter(x => x.kind !== 'dropped') : [];
+  const dayIssues = dk => realIssues().filter(x => TR.time.dayKey(x.t0) === dk);
   function renderAreas() {
     const P = st.P, el = $('#areas'); if (!P) return;
+    const iss = realIssues(), auto = st.M.issues.length - iss.length;
+    $('#issues').innerHTML = (iss.length ? `<div class="note"><b>${iss.length} spot${iss.length > 1 ? 's' : ''} in your timeline look wrong</b> (impossible speeds or missing data). <button class="btn sm" data-fixissue="0">Review</button></div>` : '')
+      + (auto ? `<div class="hint">${auto} glitchy GPS point${auto > 1 ? 's were' : ' was'} removed automatically. You can put them back with Fix route.</div>` : '');
     const cur = curChapter();
     let ai = 0;
     el.innerHTML = P.chapters.map((x, i) => {
@@ -341,7 +346,8 @@ TR.app = (() => {
     return [...days.values()].map(d => {
       const ph = TR.photos.list.filter(p => p.enabled && p.inRange && TR.time.dayKey(p.t) === TR.time.dayKey(d.t));
       const modes = Object.entries(d.modes).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([m]) => TR.MODE_INFO[m].label.toLowerCase()).join(', ');
-      return `<div class="day" data-seekt="${d.t}"><div class="dn">${TR.time.fmtDate(d.t, { weekday: 'short', month: 'short', day: 'numeric' })}</div>
+      const dk = TR.time.dayKey(d.t), iss = dayIssues(dk).length;
+      return `<div class="day" data-seekt="${d.t}"><div class="dn">${TR.time.fmtDate(d.t, { weekday: 'short', month: 'short', day: 'numeric' })}${iss ? ` <span class="warn" title="Something here looks wrong">⚠ check route</span>` : ''}<button class="btn sm fixbtn" data-fixday="${dk}">Fix route</button></div>
         <div class="ds">${U.fmtKm(d.km)}${modes ? ' · ' + modes : ''}${d.stops ? ' · ' + d.stops + ' stop' + (d.stops > 1 ? 's' : '') : ''}</div>
         ${ph.length ? `<div class="thumbs">${ph.slice(0, 12).map(p => `<img src="${p.thumbUrl}" alt="" data-seekt="${p.t}">`).join('')}</div>` : ''}</div>`;
     }).join('');
@@ -682,6 +688,212 @@ TR.app = (() => {
     TR.tiles.onLoad = () => { st.dirty = true; if ($('#dlg-map').open) requestAnimationFrame(drawZoneMap); };
   }
 
+  /* ----- route fixer ----- */
+  const fx = { day: null, x: .5, y: .5, z: 10, sel: new Set(), drag: null, hl: -1 };
+  const dayRange = dk => { const a = Date.parse(dk + 'T00:00:00Z'); return [a - TR.time.offAt(a) * 60000, a + 864e5 - TR.time.offAt(a + 864e5) * 60000]; };
+  const keyT = k => +k.split('|')[0];
+  const keyLL = k => k.split('|')[1].split(',').map(Number);
+  function fxDays() { // days that have any track points, in order
+    const M = st.M, out = []; let last = null;
+    for (let i = 0; i < M.n; i += 1) { const dk = TR.time.dayKey(M.T[i]); if (dk !== last) { out.push(dk); last = dk; } }
+    return [...new Set(out)];
+  }
+  function fxIdx() {
+    const M = st.M, [a, b] = dayRange(fx.day);
+    let i0 = Math.max(0, TR.u.upper(M.T, a) - 1), i1 = Math.min(M.n - 1, TR.u.upper(M.T, b));
+    return [i0, i1];
+  }
+  function openFixer(dk, fit = true) {
+    if (!st.M || !st.M.n) return;
+    if (st.playing) pause();
+    fx.day = dk; fx.sel.clear();
+    if (!$('#dlg-fix').open) $('#dlg-fix').showModal();
+    if (fit) fxFit(...fxIdx());
+    renderFixer();
+  }
+  function fxFit(i0, i1) {
+    const M = st.M, c = $('#fxmap');
+    let a = Infinity, b = -Infinity, cc = Infinity, d = -Infinity;
+    for (let i = i0; i <= i1; i++) { const m = TR.MODES[M.PM[i]]; if (i > i0 && (m === 'flight' || m === 'gap') && i1 - i0 > 4) continue; a = Math.min(a, M.X[i]); b = Math.max(b, M.X[i]); cc = Math.min(cc, M.Y[i]); d = Math.max(d, M.Y[i]); }
+    if (!isFinite(a)) return;
+    const dpr = Math.min(2, devicePixelRatio || 1), W = c.clientWidth * dpr || 900, H = c.clientHeight * dpr || 600;
+    fx.x = (a + b) / 2; fx.y = (cc + d) / 2;
+    fx.z = U.clamp(Math.log2(Math.min(W * .85 / (Math.max(b - a, 1e-7) * 256 * dpr), H * .85 / (Math.max(d - cc, 1e-7) * 256 * dpr))), 2, 17);
+  }
+  function applyFixes(keepView = true) {
+    save(); rebuildModel();
+    if ($('#dlg-fix').open) { if (!keepView) fxFit(...fxIdx()); renderFixer(); }
+  }
+  function renderFixer() {
+    const M = st.M, [i0, i1] = fxIdx(), [ta, tb] = dayRange(fx.day);
+    $('#fx-title').textContent = 'Fix route · ' + TR.time.fmtDate(ta + 1, { weekday: 'long', month: 'long', day: 'numeric' });
+    // journeys (legs) touching this day
+    fx.legs = M.legs.filter(l => l.t1 >= ta && l.t0 <= tb && l.mode !== 'stop' && (l.min >= 1 || l.km > 20));
+    const opts = TR.MODES.filter(m => m !== 'stop' && m !== 'gap');
+    $('#fx-legs').innerHTML = fx.legs.map((l, i) => {
+      const kmh = l.km / Math.max(l.min / 60, 1e-3);
+      const odd = (['walk', 'run'].includes(l.mode) && kmh > 12 && l.km > 1) || (l.mode !== 'flight' && l.mode !== 'gap' && kmh > 450 && l.km > 20) || l.mode === 'gap';
+      return `<div class="fl ${fx.hl === i ? 'hi' : ''}" data-leg="${i}"><span class="sw" style="background:${l.mode === 'gap' ? '#999' : TR.MODE_INFO[l.mode].color}"></span>
+        <div>${TR.time.fmtTime(l.t0)}–${TR.time.fmtTime(l.t1)}<small>${U.fmtKm(l.km)} · ${Math.round(kmh)} km/h${odd ? ' · <span class="warn">⚠ looks wrong</span>' : ''}</small></div>
+        <select data-lmode="${i}" aria-label="Transport">${l.mode === 'gap' ? '<option value="gap" selected>No data (jump)</option>' : ''}${opts.map(m => `<option value="${m}" ${l.mode === m ? 'selected' : ''}>${TR.MODE_INFO[m].label}</option>`).join('')}</select></div>`;
+    }).join('') || '<div class="hint">No movement recorded this day.</div>';
+    // problems
+    const iss = dayIssues(fx.day);
+    $('#fx-iss').innerHTML = iss.length ? `<div class="grp">Looks wrong</div>` + iss.map(x => `<div class="hint warn">${TR.time.fmtTime(x.t0)} · ${x.kind === 'gap' ? `jump of ${U.fmtKm(x.km)} with no data in between. If you didn't really travel then, remove the stray points; if you did, set the journey's transport.` : `${U.fmtKm(x.km)} in ${Math.max(1, Math.round((x.t1 - x.t0) / 60000))} min is too fast for the ground. One of the two points is probably wrong: select it and remove it.`}</div>`).join('') : '';
+    // removed points
+    const autoR = M.issues.filter(x => x.kind === 'dropped' && x.t0 >= ta && x.t0 <= tb);
+    const userR = Object.keys(st.fixes.del).filter(k => keyT(k) >= ta && keyT(k) <= tb);
+    $('#fx-rem').innerHTML = (autoR.length ? `<div class="rm"><span>${autoR.length} removed automatically (glitches)</span><button class="btn sm" data-putback="auto">Put back</button></div>` : '')
+      + (userR.length ? `<div class="rm"><span>${userR.length} removed by you</span><button class="btn sm" data-putback="user">Put back</button></div>` : '')
+      + (!autoR.length && !userR.length ? '<div class="hint">None.</div>' : '');
+    fxSelUI();
+    drawFixer();
+  }
+  function fxSelUI() {
+    const n = fx.sel.size;
+    $('#fx-sel').innerHTML = n ? `<b>${n} point${n > 1 ? 's' : ''} selected</b><button class="btn sm" id="fx-del">Remove</button><button class="btn sm" id="fx-clear">Clear</button>` : '<span class="hint" style="margin:0">Select points on the map to remove or move them.</span>';
+  }
+  function fxProj() {
+    const c = $('#fxmap'), dpr = Math.min(2, devicePixelRatio || 1);
+    const W = Math.round(c.clientWidth * dpr), H = Math.round(c.clientHeight * dpr);
+    if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+    const S = 256 * dpr * 2 ** fx.z;
+    return { c, W, H, dpr, S, sx: x => (x - fx.x) * S + W / 2, sy: y => (y - fx.y) * S + H / 2 };
+  }
+  function drawFixer() {
+    const M = st.M, pj = fxProj(), { c, W, H, dpr, sx, sy } = pj, g = c.getContext('2d');
+    TR.tiles.draw(g, W, H, { x: fx.x, y: fx.y, z: fx.z }, dpr, st.S.mapStyle);
+    g.fillStyle = 'rgba(255,255,255,.25)'; g.fillRect(0, 0, W, H);
+    const [i0, i1] = fxIdx(), [ta, tb] = dayRange(fx.day);
+    const hlLeg = fx.legs && fx.legs[fx.hl];
+    g.lineCap = g.lineJoin = 'round';
+    for (let k = i0; k < i1; k++) {
+      const m = TR.MODES[M.PM[k]]; if (m === 'stop') continue;
+      const dashed = m === 'flight' || m === 'gap', hi = hlLeg && k >= hlLeg.i0 && k < hlLeg.i1;
+      g.setLineDash(dashed ? [6 * dpr, 6 * dpr] : []);
+      g.strokeStyle = 'rgba(20,24,32,.55)'; g.lineWidth = (hi ? 9 : 6) * dpr;
+      g.beginPath(); g.moveTo(sx(M.X[k]), sy(M.Y[k])); g.lineTo(sx(M.X[k + 1]), sy(M.Y[k + 1])); g.stroke();
+      g.strokeStyle = dashed ? '#333' : TR.MODE_INFO[m].color; g.lineWidth = (hi ? 6 : 3.5) * dpr; g.stroke();
+    }
+    g.setLineDash([]);
+    // removed points (crosses)
+    const cross = (x, y, col) => { const r = 5 * dpr; g.strokeStyle = col; g.lineWidth = 2.5 * dpr; g.beginPath(); g.moveTo(x - r, y - r); g.lineTo(x + r, y + r); g.moveTo(x + r, y - r); g.lineTo(x - r, y + r); g.stroke(); };
+    fx.removed = [];
+    for (const x of M.issues) if (x.kind === 'dropped' && x.t0 >= ta && x.t0 <= tb) { let wx = TR.geo.lon2x(x.lon); wx += Math.round(fx.x - wx); fx.removed.push({ key: x.key, auto: true, x: wx, y: TR.geo.lat2y(x.lat) }); }
+    for (const k of Object.keys(st.fixes.del)) { const t = keyT(k); if (t < ta || t > tb) continue; const [la, lo] = keyLL(k); let wx = TR.geo.lon2x(lo); wx += Math.round(fx.x - wx); fx.removed.push({ key: k, auto: false, x: wx, y: TR.geo.lat2y(la) }); }
+    for (const r of fx.removed) cross(sx(r.x), sy(r.y), r.auto ? 'rgba(90,90,90,.75)' : 'rgba(200,40,40,.75)');
+    // editable points
+    for (let i = i0; i <= i1; i++) {
+      if (!M.KEY[i]) continue;
+      let x = sx(M.X[i]), y = sy(M.Y[i]);
+      if (fx.drag && fx.drag.key === M.KEY[i] && fx.drag.cur) { x = sx(fx.drag.cur.x); y = sy(fx.drag.cur.y); }
+      if (x < -10 || y < -10 || x > W + 10 || y > H + 10) continue;
+      const sel = fx.sel.has(M.KEY[i]);
+      g.fillStyle = sel ? '#ff5a4e' : '#fff'; g.strokeStyle = 'rgba(20,24,32,.85)'; g.lineWidth = 1.5 * dpr;
+      g.beginPath(); g.arc(x, y, (sel ? 6 : 4) * dpr, 0, 7); g.fill(); g.stroke();
+    }
+    if (fx.drag && fx.drag.box) {
+      const b = fx.drag.box; g.strokeStyle = '#ff5a4e'; g.lineWidth = 1.5 * dpr; g.setLineDash([5 * dpr, 4 * dpr]);
+      g.strokeRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); g.setLineDash([]);
+      g.fillStyle = 'rgba(255,90,78,.08)'; g.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
+    }
+  }
+  function fxDelete() {
+    if (!fx.sel.size) return;
+    for (const k of fx.sel) { st.fixes.del[k] = 1; delete st.fixes.move[k]; }
+    fx.sel.clear(); applyFixes();
+  }
+  function fixerEvents() {
+    const c = $('#fxmap');
+    const at = e => { const r = c.getBoundingClientRect(), dpr = c.width / r.width; return { px: (e.clientX - r.left) * dpr, py: (e.clientY - r.top) * dpr, dpr }; };
+    const hitPoint = p => {
+      const M = st.M, pj = fxProj(), [i0, i1] = fxIdx(); let best = null, bd = 10 * p.dpr;
+      for (let i = i0; i <= i1; i++) { if (!M.KEY[i]) continue; const d = Math.hypot(pj.sx(M.X[i]) - p.px, pj.sy(M.Y[i]) - p.py); if (d < bd) { bd = d; best = M.KEY[i]; } }
+      return best;
+    };
+    const hitRemoved = p => { const pj = fxProj(); return (fx.removed || []).find(r => Math.hypot(pj.sx(r.x) - p.px, pj.sy(r.y) - p.py) < 9 * p.dpr); };
+    c.addEventListener('pointerdown', e => {
+      c.setPointerCapture(e.pointerId);
+      const p = at(e), k = hitPoint(p);
+      if (k) {
+        if (e.shiftKey || e.metaKey || e.ctrlKey) { fx.sel.has(k) ? fx.sel.delete(k) : fx.sel.add(k); fx.drag = { none: true }; }
+        else { if (!fx.sel.has(k)) { fx.sel.clear(); fx.sel.add(k); } fx.drag = { key: k, sx: e.clientX, sy: e.clientY }; }
+        fxSelUI(); drawFixer(); return;
+      }
+      const r = hitRemoved(p);
+      if (r) { if (r.auto) st.fixes.keep[r.key] = 1; else delete st.fixes.del[r.key]; fx.drag = { none: true }; applyFixes(); return; }
+      if (e.shiftKey) fx.drag = { box: { x0: p.px, y0: p.py, x1: p.px, y1: p.py } };
+      else fx.drag = { pan: true, sx: e.clientX, sy: e.clientY, x: fx.x, y: fx.y, moved: false };
+    });
+    c.addEventListener('pointermove', e => {
+      const d = fx.drag; if (!d || d.none) return;
+      const p = at(e), S = 256 * p.dpr * 2 ** fx.z;
+      if (d.box) { d.box.x1 = p.px; d.box.y1 = p.py; }
+      else if (d.pan) { fx.x = d.x - (e.clientX - d.sx) * p.dpr / S; fx.y = d.y - (e.clientY - d.sy) * p.dpr / S; d.moved = d.moved || Math.abs(e.clientX - d.sx) + Math.abs(e.clientY - d.sy) > 3; }
+      else if (d.key) { if (Math.abs(e.clientX - d.sx) + Math.abs(e.clientY - d.sy) > 3) d.cur = { x: fx.x + (p.px - c.width / 2) / S, y: fx.y + (p.py - c.height / 2) / S }; }
+      drawFixer();
+    });
+    c.addEventListener('pointerup', () => {
+      const d = fx.drag; fx.drag = null; if (!d) return;
+      if (d.box) {
+        const M = st.M, pj = fxProj(), [i0, i1] = fxIdx(), b = d.box;
+        const [xa, xb] = [Math.min(b.x0, b.x1), Math.max(b.x0, b.x1)], [ya, yb] = [Math.min(b.y0, b.y1), Math.max(b.y0, b.y1)];
+        for (let i = i0; i <= i1; i++) { if (!M.KEY[i]) continue; const x = pj.sx(M.X[i]), y = pj.sy(M.Y[i]); if (x >= xa && x <= xb && y >= ya && y <= yb) fx.sel.add(M.KEY[i]); }
+        fxSelUI(); drawFixer();
+      } else if (d.key && d.cur) {
+        let lon = TR.geo.x2lon(d.cur.x); lon = ((lon + 540) % 360) - 180;
+        st.fixes.move[d.key] = [TR.geo.y2lat(d.cur.y), lon]; applyFixes();
+      } else if (d.pan && !d.moved) { fx.sel.clear(); fxSelUI(); drawFixer(); }
+      else drawFixer();
+    });
+    c.addEventListener('wheel', e => {
+      e.preventDefault();
+      const p = at(e), S = 256 * p.dpr * 2 ** fx.z, wx = fx.x + (p.px - c.width / 2) / S, wy = fx.y + (p.py - c.height / 2) / S;
+      const nz = U.clamp(fx.z - e.deltaY * .0025, 1, 19), f = 2 ** (nz - fx.z);
+      fx.x = wx - (wx - fx.x) / f; fx.y = wy - (wy - fx.y) / f; fx.z = nz; drawFixer();
+    }, { passive: false });
+    $('#fx-sel').addEventListener('click', e => { if (e.target.id === 'fx-del') fxDelete(); if (e.target.id === 'fx-clear') { fx.sel.clear(); fxSelUI(); drawFixer(); } });
+    $('#fx-legs').addEventListener('change', e => {
+      const i = e.target.dataset.lmode; if (i == null) return;
+      const l = fx.legs[+i];
+      st.fixes.mode = st.fixes.mode.filter(f => !(f.t0 >= l.t0 && f.t1 <= l.t1));
+      st.fixes.mode.push({ t0: l.t0, t1: l.t1, mode: e.target.value });
+      applyFixes();
+    });
+    $('#fx-legs').addEventListener('mouseover', e => { const r = e.target.closest('[data-leg]'); const i = r ? +r.dataset.leg : -1; if (i !== fx.hl) { fx.hl = i; drawFixer(); } });
+    $('#fx-legs').addEventListener('mouseleave', () => { fx.hl = -1; drawFixer(); });
+    $('#fx-legs').addEventListener('click', e => { const r = e.target.closest('[data-leg]'); if (!r || e.target.closest('select')) return; const l = fx.legs[+r.dataset.leg]; fxFit(l.i0, l.i1); drawFixer(); });
+    $('#fx-rem').addEventListener('click', e => {
+      const w = e.target.dataset.putback; if (!w) return;
+      const [ta, tb] = dayRange(fx.day);
+      if (w === 'auto') for (const x of st.M.issues) { if (x.kind === 'dropped' && x.t0 >= ta && x.t0 <= tb) st.fixes.keep[x.key] = 1; }
+      else for (const k of Object.keys(st.fixes.del)) if (keyT(k) >= ta && keyT(k) <= tb) delete st.fixes.del[k];
+      applyFixes();
+    });
+    $('#fx-reset').addEventListener('click', () => {
+      const [ta, tb] = dayRange(fx.day), inDay = k => keyT(k) >= ta && keyT(k) <= tb;
+      for (const o of [st.fixes.del, st.fixes.move, st.fixes.keep]) for (const k of Object.keys(o)) if (inDay(k)) delete o[k];
+      st.fixes.mode = st.fixes.mode.filter(f => f.t1 < ta || f.t0 > tb);
+      fx.sel.clear(); applyFixes();
+    });
+    const step = dir => { const D = fxDays(), i = D.indexOf(fx.day); const j = i < 0 ? 0 : U.clamp(i + dir, 0, D.length - 1); openFixer(D[j]); };
+    $('#fx-prev').addEventListener('click', () => step(-1));
+    $('#fx-next').addEventListener('click', () => step(1));
+    $('#fx-nextiss').addEventListener('click', () => {
+      const [, tb] = dayRange(fx.day), nx = realIssues().find(x => x.t0 > tb) || realIssues()[0];
+      if (nx) { openFixer(TR.time.dayKey(nx.t0), false); const k = U.upper(st.M.T, nx.t0) - 1; fxFit(Math.max(0, k - 3), Math.min(st.M.n - 1, k + 4)); drawFixer(); }
+    });
+    window.addEventListener('keydown', e => { if ($('#dlg-fix').open && (e.key === 'Delete' || e.key === 'Backspace') && !e.target.closest('input,select')) { e.preventDefault(); fxDelete(); } });
+    $('#dlg-fix').addEventListener('close', () => { seek(st.v); });
+    $('#b-fix').addEventListener('click', () => { if (st.P) openFixer(TR.time.dayKey(st.P.realTime(st.v))); });
+    document.addEventListener('click', e => {
+      const b = e.target.closest('[data-fixday]'); if (b) { e.stopPropagation(); openFixer(b.dataset.fixday); return; }
+      const f = e.target.closest('[data-fixissue]'); if (f) { const x = realIssues()[0]; if (x) { openFixer(TR.time.dayKey(x.t0), false); const k = U.upper(st.M.T, x.t0) - 1; fxFit(Math.max(0, k - 3), Math.min(st.M.n - 1, k + 4)); drawFixer(); } }
+    }, true);
+    const prevOnLoad = TR.tiles.onLoad;
+    TR.tiles.onLoad = () => { prevOnLoad && prevOnLoad(); if ($('#dlg-fix').open && !fx.raf) fx.raf = requestAnimationFrame(() => { fx.raf = 0; drawFixer(); }); };
+  }
+
   /* ----- events ----- */
   function bind() {
     document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => {
@@ -838,6 +1050,7 @@ TR.app = (() => {
       else if (e.code === 'Home') seek(0);
     });
     zoneMapEvents();
+    fixerEvents();
 
     // drag a photo card in the preview to place it
     const toCanvas = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height }; };
