@@ -14,7 +14,7 @@ Turn a Google Timeline export into a travel video, entirely in the browser. No s
 - Reads every Google Timeline format: on-device export (Android/iOS), `semanticSegments`, Takeout `Records.json` and Semantic Location History
 - Smart pacing: flights get a fixed few seconds, and local travel gets time based on how long you were moving, not how far
 - Camera styles: follow up close, frame each place, or fixed map
-- Resolution up to 4K, vertical 9:16, 24–60 fps, any length
+- Landscape or portrait, preset or custom aspect ratios (9:16, 4:5, 21:9, 2.39:1…), 720p to 4K, 24–60 fps, any length
 - Photos from a zip appear on the map at the time and place they were taken (EXIF time and GPS, HEIC supported)
 - Studio: places list, per-place pace and skip, multi-track timeline, music per section (audio files; YouTube in the preview only)
 - Privacy zones hide the route near home and keep the camera zoomed out there

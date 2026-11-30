@@ -21,7 +21,9 @@ WORKFLOW
   1. Places tab   Your trip is split into places, with flights between them.
                   Rename places (or "Name places automatically"), slow down
                   or skip parts, add a song to a place.
-  2. Video tab    Resolution (incl. vertical 9:16), frame rate, length, camera
+  2. Video tab    Landscape or portrait, aspect ratio (16:9, 4:3, 21:9,
+                  square… or type your own, e.g. 2.39:1), resolution up to
+                  4K, frame rate, length, camera
                   style (follow up close / frame each place / fixed map),
                   pacing, map style, route look, titles.
   3. Photos tab   Add a zip of photos (or pick images). They pop up on the map

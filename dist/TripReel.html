@@ -51,6 +51,8 @@ input[type=checkbox]{accent-color:var(--acc);width:17px;height:17px}
 input[type=color]{width:44px;height:32px;border:1px solid var(--line);background:var(--p2);border-radius:7px;padding:2px}
 .chk{display:flex;align-items:center;gap:9px;margin:7px 0;color:var(--ink);cursor:pointer}
 .seg{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0}
+.seg.two{grid-template-columns:repeat(2,1fr)}
+.seg.two button{grid-template-columns:auto auto;align-items:center;justify-content:center;font-size:13px}.seg.two svg{width:30px;height:22px}
 .seg button{background:var(--p2);border:1px solid var(--line);border-radius:9px;padding:9px 6px;cursor:pointer;text-align:center;font-size:12px;color:var(--mut);display:grid;gap:4px;justify-items:center}
 .seg button svg{width:44px;height:30px}
 .seg button.on{border-color:var(--acc);color:var(--ink);background:#2a1e1e}
@@ -3912,7 +3914,7 @@ TR.app = (() => {
   const $ = s => document.querySelector(s), U = TR.u, esc = U.esc;
   const PHOTO_POS = [['auto', 'Automatic: away from the route'], ['r', 'Right'], ['l', 'Left'], ['t', 'Top'], ['b', 'Bottom'], ['tr', 'Top right'], ['tl', 'Top left'], ['br', 'Bottom right'], ['bl', 'Bottom left']];
   const DEF = {
-    res: '1920x1080', fps: 30, duration: 90, quality: 'high',
+    res: '1920x1080', orient: 'landscape', aspect: '16:9', size: 1080, customW: 2.39, customH: 1, fps: 30, duration: 90, quality: 'high',
     from: '', to: '',
     style: 'follow', followZoom: 14.5, labelScale: 1, lookWindow: 1.2,
     pacing: 'smart', flightSec: 3, linger: .35, compress: .6,
@@ -3925,6 +3927,38 @@ TR.app = (() => {
   };
   const st = { data: null, M: null, P: null, cam: null, scene: null, S: { ...DEF }, edits: {}, zones: [], names: {}, v: 0, playing: false, dirty: true, tlZoom: 1, open: new Set(), pendingFit: null };
   try { const sv = JSON.parse(localStorage.getItem('tripreel.v1') || '{}'); Object.assign(st.S, sv.S || {}); st.edits = sv.edits || {}; st.zones = sv.zones || []; st.names = sv.names || {}; } catch (e) { }
+  // output shape: orientation × aspect ratio × resolution -> pixel size (st.S.res)
+  const RATIOS = { '16:9': 16 / 9, '3:2': 1.5, '4:3': 4 / 3, '5:4': 1.25, '2:1': 2, '21:9': 21 / 9, '1:1': 1 };
+  function deriveRes() {
+    const S = st.S;
+    let r = S.aspect === 'custom' ? Math.max(+S.customW || 1, .01) / Math.max(+S.customH || 1, .01) : RATIOS[S.aspect] || 16 / 9;
+    if (S.aspect !== 'custom') r = S.orient === 'portrait' ? 1 / r : r;
+    r = U.clamp(r, 1 / 6, 6);
+    const even = x => Math.max(2, Math.round(x / 2) * 2);
+    let short = +S.size || 1080, W = r >= 1 ? short * r : short, H = r >= 1 ? short : short / r;
+    const cap = 3840 / Math.max(W, H); // keep within what browsers can encode
+    if (cap < 1) { W *= cap; H *= cap; }
+    S.res = even(W) + 'x' + even(H);
+    const el = document.getElementById('res-out');
+    if (el) {
+      const [w, h] = S.res.split('x').map(Number), num = x => String(+(+x).toFixed(2));
+      let nice;
+      if (S.aspect === 'custom') nice = num(S.customW) + ':' + num(S.customH);
+      else { const [a, b] = S.aspect.split(':'); nice = S.orient === 'portrait' ? b + ':' + a : a + ':' + b; }
+      el.textContent = `Output: ${w.toLocaleString()} × ${h.toLocaleString()} px · ${nice}` + (cap < 1 ? ' (scaled to fit 4K)' : '');
+    }
+  }
+  let hadShape = false;
+  try { hadShape = !!((JSON.parse(localStorage.getItem('tripreel.v1') || '{}').S || {}).aspect); } catch (e) { }
+  if (st.S.res && !hadShape) {
+    // settings saved before orientation existed: work out the shape from the old size
+    const [w, h] = st.S.res.split('x').map(Number), r = Math.max(w, h) / Math.min(w, h);
+    st.S.orient = h > w ? 'portrait' : 'landscape';
+    st.S.size = [720, 1080, 1440, 2160].reduce((a, b) => Math.abs(b - Math.min(w, h)) < Math.abs(a - Math.min(w, h)) ? b : a);
+    const hit = Object.entries(RATIOS).find(([, v]) => Math.abs(v - r) < .01);
+    if (hit) st.S.aspect = hit[0]; else { st.S.aspect = 'custom'; st.S.customW = w; st.S.customH = h; }
+  }
+  deriveRes();
   if (!TR.tiles.P[st.S.mapStyle] || (TR.tiles.P[st.S.mapStyle].needsKey && !st.S.cartoKey)) st.S.mapStyle = 'esri_street';
   TR.tiles.setKey(st.S.cartoKey.trim());
   let saveT = null;
@@ -3938,11 +3972,17 @@ TR.app = (() => {
   const styleSvg = k => ({
     follow: '<svg viewBox="0 0 44 30"><rect width="44" height="30" rx="4" fill="#2b3340"/><path d="M4 24c8-4 10-12 18-12s10-8 18-9" stroke="#7bd389" stroke-width="2.5" fill="none"/><circle cx="22" cy="12" r="4" fill="#fff"/><rect x="12" y="4" width="20" height="16" rx="2" fill="none" stroke="#ff5a4e" stroke-width="1.5"/></svg>',
     area: '<svg viewBox="0 0 44 30"><rect width="44" height="30" rx="4" fill="#2b3340"/><path d="M6 22c6-3 8-10 14-9s8 6 14 2" stroke="#7bd389" stroke-width="2.5" fill="none"/><rect x="3" y="5" width="36" height="21" rx="2" fill="none" stroke="#ff5a4e" stroke-width="1.5"/></svg>',
+    landscape: '<svg viewBox="0 0 44 30"><rect x="6" y="7" width="32" height="18" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
+    portrait: '<svg viewBox="0 0 44 30"><rect x="15" y="2" width="14" height="26" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
     fixed: '<svg viewBox="0 0 44 30"><rect width="44" height="30" rx="4" fill="#2b3340"/><path d="M4 24c4-3 6-8 10-8M14 16c8-10 18-10 26-6" stroke="#fff" stroke-width="2" stroke-dasharray="3 3" fill="none"/><rect x="1.5" y="1.5" width="41" height="27" rx="3" fill="none" stroke="#ff5a4e" stroke-width="1.5"/></svg>',
   })[k];
   const VIDEO = [
     { g: 'Output' },
-    { k: 'res', l: 'Resolution', t: 'select', lv: 'cam', o: [['1920x1080', '1080p HD · 16:9'], ['1280x720', '720p · 16:9'], ['2560x1440', '1440p · 16:9'], ['3840x2160', '4K · 16:9'], ['1080x1920', 'Vertical 9:16 (Reels, Shorts, TikTok)'], ['1080x1350', 'Portrait 4:5 (Instagram)'], ['1080x1080', 'Square 1:1']] },
+    { t: 'seg', k: 'orient', lv: 'cam', cls: 'two', o: [['landscape', 'Landscape'], ['portrait', 'Portrait']], show: S => S.aspect !== '1:1' },
+    { k: 'aspect', l: 'Aspect ratio', t: 'select', lv: 'cam', o: [['16:9', '16:9 · YouTube, TV (9:16 for Reels, Shorts, TikTok)'], ['3:2', '3:2 · photo'], ['4:3', '4:3 · classic'], ['5:4', '5:4 · (4:5 for Instagram feed)'], ['2:1', '2:1 · wide'], ['21:9', '21:9 · cinema'], ['1:1', '1:1 · square'], ['custom', 'Custom…']] },
+    { t: 'pair', k: 'customW', k2: 'customH', l: 'Width : height', lv: 'cam', show: S => S.aspect === 'custom' },
+    { k: 'size', l: 'Resolution', t: 'select', lv: 'cam', o: [[720, '720p'], [1080, '1080p (Full HD)'], [1440, '1440p'], [2160, '4K']] },
+    { t: 'html', h: '<div class="hint" id="res-out"></div>' },
     { k: 'fps', l: 'Frame rate', t: 'select', lv: 'draw', o: [[24, '24 fps (film)'], [25, '25 fps'], [30, '30 fps'], [50, '50 fps'], [60, '60 fps (smooth)']] },
     { k: 'duration', l: 'Video length', t: 'range', min: 10, max: 600, step: 5, f: sec, lv: 'pace' },
     { k: 'quality', l: 'Quality', t: 'select', lv: 'draw', o: [['std', 'Standard (smaller file)'], ['high', 'High'], ['max', 'Maximum']] },
@@ -4010,7 +4050,8 @@ TR.app = (() => {
       if (c.g) return `<div class="grp" ${vis}>${esc(c.g)}</div>`;
       if (c.t === 'html') return `<div ${vis}>${c.h}</div>`;
       const v = st.S[c.k];
-      if (c.t === 'seg') return `<div class="seg" ${vis}>${c.o.map(([k, l]) => `<button data-seg="${c.k}" data-v="${k}" class="${v === k ? 'on' : ''}">${styleSvg(k)}${esc(l)}</button>`).join('')}</div>`;
+      if (c.t === 'pair') return `<div class="row" ${vis}><label for="${id}">${esc(c.l)}</label><div class="rng"><input type="number" id="${id}" data-k="${c.k}" min="0.1" step="any" value="${esc(v)}" aria-label="Width"><span>:</span><input type="number" data-k="${c.k2}" min="0.1" step="any" value="${esc(st.S[c.k2])}" aria-label="Height"></div></div>`;
+      if (c.t === 'seg') return `<div class="seg ${c.cls || ''}" ${vis}>${c.o.map(([k, l]) => `<button data-seg="${c.k}" data-v="${k}" class="${v === k ? 'on' : ''}">${styleSvg(k)}${esc(l)}</button>`).join('')}</div>`;
       if (c.t === 'check') return `<label class="chk" ${vis}><input type="checkbox" id="${id}" data-k="${c.k}" ${v ? 'checked' : ''}>${esc(c.l)}</label>`;
       let inp;
       if (c.t === 'select') inp = `<select id="${id}" data-k="${c.k}">${c.o.map(([k, l]) => `<option value="${k}" ${String(v) === String(k) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
@@ -4022,18 +4063,32 @@ TR.app = (() => {
     vis();
     el.addEventListener('input', e => {
       const k = e.target.dataset.k; if (!k) return;
-      const c = spec.find(x => x.k === k);
+      const c = spec.find(x => x.k === k || x.k2 === k);
       let val = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+      if (['size', 'customW', 'customH'].includes(k)) { val = +val; if (!(val > 0)) return; }
       if (c.t === 'range') { val = +val; e.target.nextElementSibling.textContent = c.f(val); }
       if (k === 'fps') val = +val;
       st.S[k] = val; vis(); save();
       if (k === 'cartoKey') TR.tiles.setKey(String(val).trim());
+      if (k === 'customW' || k === 'customH') {
+        st.S.orient = st.S.customH > st.S.customW ? 'portrait' : 'landscape';
+        el.querySelectorAll('[data-seg="orient"]').forEach(x => x.classList.toggle('on', x.dataset.v === st.S.orient));
+      }
+      if (['aspect', 'size', 'customW', 'customH'].includes(k)) { deriveRes(); vis(); }
       changed(c.lv, e.type);
     });
     el.addEventListener('click', e => {
       const b = e.target.closest('[data-seg]'); if (!b) return;
-      st.S[b.dataset.seg] = b.dataset.v;
-      el.querySelectorAll(`[data-seg="${b.dataset.seg}"]`).forEach(x => x.classList.toggle('on', x === b));
+      const k = b.dataset.seg;
+      if (k === 'orient' && st.S.aspect === 'custom' && b.dataset.v !== st.S.orient) {
+        // flipping a custom ratio swaps its two numbers
+        [st.S.customW, st.S.customH] = [st.S.customH, st.S.customW];
+        const iw = el.querySelector('[data-k="customW"]'), ih = el.querySelector('[data-k="customH"]');
+        if (iw) { iw.value = st.S.customW; ih.value = st.S.customH; }
+      }
+      st.S[k] = b.dataset.v;
+      el.querySelectorAll(`[data-seg="${k}"]`).forEach(x => x.classList.toggle('on', x === b));
+      if (k === 'orient') deriveRes();
       vis(); save(); changed('cam');
     });
   }
@@ -4722,6 +4777,7 @@ TR.app = (() => {
     buildControls($('#ctl-video'), VIDEO);
     buildControls($('#ctl-photos'), PHOTO);
     buildControls($('#ctl-privacy'), PRIV);
+    deriveRes();
     bind(); renderZones(); refreshMusic();
     if (location.protocol === 'file:') $('#yt-url').placeholder = 'Paste a YouTube link (needs the launcher)';
     requestAnimationFrame(loop);
