@@ -570,13 +570,20 @@ TR.app = (() => {
     const w = [];
     if (!TR.exporter.supported()) w.push('<div class="note bad">This browser can\'t encode video. Open Trip Reel in a current Chrome or Edge.</div>');
     if (TR.audio.clips.some(c => c.kind === 'yt')) w.push('<div class="note"><b>YouTube songs will be silent in the file.</b> They only play in the preview. Swap them for uploaded audio files to include them.</div>');
-    if (!TR.audio.clips.some(c => c.kind === 'file')) w.push('<div class="hint">No uploaded music: the video will be silent.</div>');
+    const files = TR.audio.clips.filter(c => c.kind === 'file'), inside = files.filter(c => c.start < o.D - .05 && c.end > c.start);
+    if (!files.length) w.push('<div class="note"><b>No sound:</b> no audio files are on the music track, so the video will be silent. Songs aren’t remembered between sessions, so add them again if you reopened the app.</div>');
+    else if (!inside.length) w.push(`<div class="note bad"><b>No sound:</b> your ${files.length > 1 ? 'songs start' : 'song starts'} after the video ends (${sec(o.D)}). Move ${files.length > 1 ? 'them' : 'it'} on the Music timeline.</div>`);
+    else w.push(`<div class="hint" id="ex-sound">Sound: ${inside.length} song${inside.length > 1 ? 's' : ''} · checking your browser’s audio encoder…</div>`);
     if (TR.tiles.P[st.S.mapStyle]?.needsKey && !st.S.cartoKey) w.push('<div class="note"><b>No CARTO key:</b> the map will carry an “API key required” watermark. Pick an Esri style or add a free key in the Video tab.</div>');
     if (st.S.mapStyle !== 'blank') w.push('<div class="hint">Map tiles download while rendering, so keep this tab open and online. Rendering runs faster than real time on most computers.</div>');
     $('#ex-warn').innerHTML = w.join('');
     $('#ex-run').hidden = true; $('#ex-done').hidden = true; $('#ex-go').hidden = false; $('#ex-cancel').hidden = true;
     $('#ex-disk').hidden = !window.showSaveFilePicker;
     $('#dlg-export').showModal();
+    if (inside.length) TR.exporter.audioCandidates().then(c => {
+      const el = $('#ex-sound'); if (!el) return;
+      el.innerHTML = c.length ? `Sound: ${inside.length} song${inside.length > 1 ? 's' : ''}, encoded as ${c.map(x => x.name).join(' (or ')}${c.length > 1 ? ')' : ''}.` : '<span class="bad">Your browser can’t encode sound, so the video would be silent. Use Chrome or Edge, or download the soundtrack after exporting.</span>';
+    });
   }
   async function runExport(toDisk) {
     const o = exportSettings();
@@ -600,7 +607,10 @@ TR.app = (() => {
       }, signal);
       $('#ex-cancel').hidden = true; $('#ex-go').hidden = false; $('#ex-go').textContent = 'Render again';
       $('#ex-disk').hidden = !window.showSaveFilePicker;
-      const warn = (res.warnings || []).map(w => `<div class="hint warn">${esc(w)}</div>`).join('');
+      const warn = (res.warnings || []).map(w => `<div class="note bad">${esc(w)}</div>`).join('')
+        + (res.audio && res.audio !== 'none' && res.audio !== 'failed' ? `<div class="hint">Sound: included (${esc(res.audio)}).</div>` : '')
+        + (res.soundtrack ? '<button class="btn sm" id="ex-wav">Download the soundtrack (.wav)</button>' : '');
+      st.lastSoundtrack = res.soundtrack;
       if (res.cancelled) { $('#ex-done').innerHTML = '<div class="hint">Cancelled.</div>'; }
       else if (res.savedToDisk) { $('#ex-done').innerHTML = `<div class="note"><b>Saved.</b> Your video is in the folder you chose (${esc(res.codec)}).</div>` + warn; }
       else {
@@ -916,6 +926,12 @@ TR.app = (() => {
     $('#ex-go').addEventListener('click', () => runExport(false));
     $('#ex-disk').addEventListener('click', () => runExport(true));
     $('#ex-cancel').addEventListener('click', () => st.cancel && st.cancel());
+    $('#ex-done').addEventListener('click', e => {
+      if (e.target.id !== 'ex-wav' || !st.lastSoundtrack) return;
+      const url = URL.createObjectURL(st.lastSoundtrack()), a = document.createElement('a');
+      a.href = url; a.download = 'trip-reel-soundtrack.wav'; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    });
     document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => { if (st.exporting) return; b.closest('dialog').close(); }));
     $('#dlg-export').addEventListener('cancel', e => { if (st.exporting) e.preventDefault(); });
     $('#b-geocode').addEventListener('click', geocode);

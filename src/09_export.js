@@ -9,12 +9,49 @@ TR.exporter = (() => {
     }
     return null;
   }
-  async function pickAudio() {
-    for (const [mux, codec] of [['aac', 'mp4a.40.2'], ['opus', 'opus']]) {
-      const cfg = { codec, sampleRate: 48000, numberOfChannels: 2, bitrate: 192000 };
-      try { const r = await AudioEncoder.isConfigSupported(cfg); if (r.supported) return { mux, cfg }; } catch (e) { }
+  async function audioCandidates() {
+    const out = [];
+    if (typeof AudioEncoder === 'undefined') return out;
+    for (const [mux, codec, name] of [['aac', 'mp4a.40.2', 'AAC'], ['opus', 'opus', 'Opus']]) {
+      const cfg = { codec, sampleRate: 48000, numberOfChannels: 2, bitrate: mux === 'aac' ? 192000 : 160000 };
+      try { const r = await AudioEncoder.isConfigSupported(cfg); if (r.supported) out.push({ mux, cfg, name }); } catch (e) { }
     }
-    return null;
+    return out;
+  }
+  // encode the whole mix up front; returns the chunks, or [] if this encoder produced nothing
+  async function encodeAudio(mix, sel) {
+    const chunks = []; let err = null;
+    const ae = new AudioEncoder({ output: (c, m) => chunks.push({ c, m }), error: e => err = e });
+    try {
+      ae.configure(sel.cfg);
+      const L = mix.getChannelData(0), R = mix.numberOfChannels > 1 ? mix.getChannelData(1) : L, CH = 4096;
+      for (let s = 0; s < mix.length; s += CH) {
+        if (err) break;
+        const n = Math.min(CH, mix.length - s), data = new Float32Array(n * 2);
+        data.set(L.subarray(s, s + n), 0); data.set(R.subarray(s, s + n), n);
+        const ad = new AudioData({ format: 'f32-planar', sampleRate: 48000, numberOfFrames: n, numberOfChannels: 2, timestamp: Math.round(s / 48000 * 1e6), data });
+        ae.encode(ad); ad.close();
+        if (ae.encodeQueueSize > 20) await new Promise(r => setTimeout(r, 1));
+      }
+      await ae.flush();
+    } catch (e) { err = err || e; }
+    try { ae.close(); } catch (e) { }
+    // a usable track needs real chunks and (for AAC) the decoder description
+    if (err || !chunks.length || (sel.mux === 'aac' && !chunks.some(x => x.m && x.m.decoderConfig))) return { chunks: [], err };
+    return { chunks, err: null };
+  }
+  // 16-bit WAV of the soundtrack, as a backup the user can always download
+  function toWav(buf) {
+    const ch = Math.min(2, buf.numberOfChannels), n = buf.length, sr = buf.sampleRate;
+    const out = new DataView(new ArrayBuffer(44 + n * ch * 2));
+    const w = (o, s) => { for (let i = 0; i < s.length; i++) out.setUint8(o + i, s.charCodeAt(i)); };
+    w(0, 'RIFF'); out.setUint32(4, 36 + n * ch * 2, true); w(8, 'WAVEfmt '); out.setUint32(16, 16, true); out.setUint16(20, 1, true);
+    out.setUint16(22, ch, true); out.setUint32(24, sr, true); out.setUint32(28, sr * ch * 2, true); out.setUint16(32, ch * 2, true); out.setUint16(34, 16, true);
+    w(36, 'data'); out.setUint32(40, n * ch * 2, true);
+    const C = [0, 1].slice(0, ch).map(i => buf.getChannelData(i));
+    let o = 44;
+    for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++) { const v = Math.max(-1, Math.min(1, C[c][i])); out.setInt16(o, v < 0 ? v * 32768 : v * 32767, true); o += 2; }
+    return new Blob([out], { type: 'audio/wav' });
   }
   function supported() { return typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined'; }
 
@@ -26,9 +63,18 @@ TR.exporter = (() => {
     if (!vsel) throw new Error(`Your browser can't encode ${W}×${H} video. Try a lower resolution.`);
     const warnings = [];
     onProgress({ phase: 'Mixing music…', i: 0, N: 1 });
-    let mix = null, asel = null;
-    try { mix = await TR.audio.renderMix(D); } catch (e) { warnings.push('Music mix failed: ' + e.message); }
-    if (mix) { asel = typeof AudioEncoder !== 'undefined' ? await pickAudio() : null; if (!asel) { warnings.push('This browser cannot encode audio; the video will be silent.'); mix = null; } }
+    let mix = null, asel = null, achunks = [], audioNote = 'none';
+    try { mix = await TR.audio.renderMix(D); } catch (e) { warnings.push('Mixing the music failed: ' + (e.message || e)); }
+    if (mix) {
+      const cands = await audioCandidates();
+      for (const c of cands) {
+        onProgress({ phase: `Encoding sound (${c.name})…`, i: 0, N: 1 });
+        const r = await encodeAudio(mix, c);
+        if (r.chunks.length) { asel = c; achunks = r.chunks; break; }
+      }
+      if (asel) audioNote = asel.name;
+      else { audioNote = 'failed'; warnings.push(cands.length ? 'Your browser\'s audio encoder returned no sound, so the video is silent. Download the soundtrack below and add it in any video editor, or try exporting in Chrome.' : 'This browser can\'t encode sound, so the video is silent. Download the soundtrack below, or export in Chrome or Edge.'); }
+    }
 
     let target, writable = null;
     if (opts.fileHandle) { writable = await opts.fileHandle.createWritable(); target = new Mp4Muxer.FileSystemWritableFileStreamTarget(writable); }
@@ -36,27 +82,13 @@ TR.exporter = (() => {
     const muxer = new Mp4Muxer.Muxer({
       target,
       video: { codec: vsel.mux, width: W, height: H, frameRate: fps },
-      audio: mix ? { codec: asel.mux, numberOfChannels: 2, sampleRate: 48000 } : undefined,
+      audio: asel ? { codec: asel.mux, numberOfChannels: 2, sampleRate: 48000 } : undefined,
       fastStart: writable ? false : 'in-memory',
       firstTimestampBehavior: 'offset',
     });
 
     let fail = null;
-    if (mix) {
-      onProgress({ phase: 'Encoding audio…', i: 0, N: 1 });
-      const ae = new AudioEncoder({ output: (c, m) => muxer.addAudioChunk(c, m), error: e => fail = e });
-      ae.configure(asel.cfg);
-      const L = mix.getChannelData(0), R = mix.numberOfChannels > 1 ? mix.getChannelData(1) : L;
-      const CH = 4800;
-      for (let s = 0; s < mix.length; s += CH) {
-        const n = Math.min(CH, mix.length - s), data = new Float32Array(n * 2);
-        data.set(L.subarray(s, s + n), 0); data.set(R.subarray(s, s + n), n);
-        const ad = new AudioData({ format: 'f32-planar', sampleRate: 48000, numberOfFrames: n, numberOfChannels: 2, timestamp: Math.round(s / 48000 * 1e6), data });
-        ae.encode(ad); ad.close();
-        if (ae.encodeQueueSize > 20) await new Promise(r => setTimeout(r, 1));
-      }
-      await ae.flush(); ae.close();
-    }
+    for (const { c, m } of achunks) muxer.addAudioChunk(c, m);
 
     const enc = new VideoEncoder({ output: (c, m) => muxer.addVideoChunk(c, m), error: e => fail = e });
     enc.configure(vsel.cfg);
@@ -89,9 +121,10 @@ TR.exporter = (() => {
     onProgress({ phase: 'Finishing file…', i: N, N });
     await enc.flush(); enc.close();
     muxer.finalize();
-    if (writable) { await writable.close(); return { savedToDisk: true, warnings, codec: vsel.cfg.codec }; }
-    return { blob: new Blob([target.buffer], { type: 'video/mp4' }), warnings, codec: vsel.cfg.codec };
+    const extra = { warnings, codec: vsel.cfg.codec, audio: audioNote, soundtrack: mix ? () => toWav(mix) : null };
+    if (writable) { await writable.close(); return { savedToDisk: true, ...extra }; }
+    return { blob: new Blob([target.buffer], { type: 'video/mp4' }), ...extra };
   }
 
-  return { run, supported };
+  return { run, supported, audioCandidates, toWav };
 })();
