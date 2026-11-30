@@ -1,0 +1,7 @@
+{
+  "name": "trip-reel",
+  "private": true,
+  "description": "Turn a Google Timeline export into a travel video, in the browser.",
+  "scripts": { "build": "python3 build.py" },
+  "dependencies": { "exifr": "7.1.3", "heic2any": "0.0.4", "jszip": "3.10.1", "mp4-muxer": "5.2.2" }
+}

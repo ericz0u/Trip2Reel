@@ -1,0 +1,4 @@
+@echo off
+rem Serves Trip Reel on http://localhost:8642 so YouTube previews work. Close this window to stop.
+cd /d "%~dp0"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$f=Join-Path (Get-Location) 'TripReel.html';$l=New-Object Net.HttpListener;$l.Prefixes.Add('http://localhost:8642/');try{$l.Start()}catch{Start-Process 'http://localhost:8642/';exit};Start-Process 'http://localhost:8642/';Write-Host 'Trip Reel is running at http://localhost:8642/  (close this window to stop)';while($l.IsListening){$c=$l.GetContext();if($c.Request.Url.AbsolutePath -eq '/' -or $c.Request.Url.AbsolutePath -eq '/TripReel.html'){$b=[IO.File]::ReadAllBytes($f);$c.Response.ContentType='text/html; charset=utf-8';$c.Response.OutputStream.Write($b,0,$b.Length)}else{$c.Response.StatusCode=404};$c.Response.Close()}"

@@ -1,0 +1,6 @@
+node_modules/
+.DS_Store
+*.mp4
+# never commit personal location data
+*Timeline*.json
+Records.json
