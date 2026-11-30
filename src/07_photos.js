@@ -49,16 +49,19 @@ TR.photos = (() => {
     return r;
   }
 
-  let heicLoaded = false;
+  // HEIC/HEIF: Safari decodes natively; elsewhere use the bundled libheif (1.23, reads iOS 18+ photos)
+  async function isHeifBytes(blob) {
+    const h = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
+    const s = String.fromCharCode(...h.slice(4, 12));
+    return s.startsWith('ftyp') && /^(heic|heix|hevc|hevx|heim|heis|mif1|msf1|avif)$/.test(s.slice(4, 8));
+  }
   async function decode(blob, name) {
     try { return await createImageBitmap(blob, { imageOrientation: 'from-image' }); }
     catch (e) {
-      if (!/\.hei[cf]$/i.test(name)) throw e;
-      if (!heicLoaded && typeof heic2any === 'undefined') throw new Error('HEIC decoder unavailable');
-      heicLoaded = true;
-      let out = await heic2any({ blob, toType: 'image/jpeg', quality: .9 });
-      if (Array.isArray(out)) out = out[0];
-      return await createImageBitmap(out, { imageOrientation: 'from-image' });
+      if (!/\.hei[cf]$/i.test(name) && !(await isHeifBytes(blob))) throw e;
+      if (typeof HeicTo === 'undefined') throw new Error('HEIC decoder unavailable');
+      try { return await HeicTo({ blob, type: 'bitmap' }); }
+      catch (e2) { throw new Error('could not decode this HEIC photo (' + (e2.message || e2) + ')'); }
     }
   }
 

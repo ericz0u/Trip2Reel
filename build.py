@@ -6,7 +6,7 @@ libs = [
     nm / 'jszip/dist/jszip.min.js',
     nm / 'exifr/dist/full.umd.js',
     nm / 'mp4-muxer/build/mp4-muxer.js',
-    nm / 'heic2any/dist/heic2any.min.js',
+    nm / 'heic-to/dist/iife/heic-to.js',
 ]
 def safe(js): return js.replace('</script', '<\\/script')
 lib_tags = '\n'.join(f'<script>/* {p.name} */\n{safe(p.read_text())}\n</script>' for p in libs)

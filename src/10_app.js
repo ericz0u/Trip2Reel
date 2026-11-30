@@ -299,7 +299,8 @@ TR.app = (() => {
     document.querySelector('[data-tab="photos"]').click();
     const r = await TR.photos.importFiles(files, (d, n, name) => { $('#ph-status').textContent = `Reading photos… ${d} / ${n}`; busy(`Photos ${d}/${n}`); });
     busy('');
-    $('#ph-status').innerHTML = `${r.added} photo${r.added === 1 ? '' : 's'} added.` + (r.errors.length ? ` <span class="warn">${r.errors.length} could not be read.</span>` : '') + (r.errors.length ? `<details><summary>Details</summary>${r.errors.slice(0, 30).map(esc).join('<br>')}</details>` : '');
+    $('#ph-status').innerHTML = `${r.added} photo${r.added === 1 ? '' : 's'} added.` + (r.errors.length ? ` <span class="warn">${r.errors.length} could not be read.</span>` : '') + (r.errors.length ? `<details><summary>Details</summary>${r.errors.slice(0, 30).map(esc).join('<br>')}</details>` : '')
+      + (r.errors.some(e => /hei[cf]/i.test(e)) ? '<div class="hint">If iPhone photos won’t open, export them from Photos as JPEG, or set Camera → Formats → Most Compatible for future shots. Sending me one failing photo helps too.</div>' : '');
     if (st.M) rebuildPace(); else renderPhotos();
   }
 
