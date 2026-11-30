@@ -8,7 +8,7 @@ TR.app = (() => {
     style: 'follow', followZoom: 14.5, labelScale: 1, lookWindow: 1.2,
     pacing: 'smart', flightSec: 3, linger: .35, compress: .6,
     mapStyle: 'esri_street', cartoKey: '', mapFade: 0, trail: 'full', tailSec: 8, trailWidth: 1, colorByMode: true, trailColor: '#ff5a4e',
-    marker: 'icon', markerSize: 1, stopDots: false,
+    marker: 'icon', markerSize: 1, avatarShape: 'circle', avatarRing: true, avatarBadge: true, avatarPlane: false, avatarData: '', stopDots: false,
     title: 'My travels', subtitle: '', intro: 2.5, outro: 3,
     hudDate: true, hudTime: true, hudMode: true, hudKm: true, hudAreas: true,
     photoHold: 2.6, photoSize: 1, photoStyle: 'polaroid', photoPos: 'auto', photoMakeRoom: true, keepPins: true, photoGroupMin: 20, photoShift: 0, photoGps: true,
@@ -100,8 +100,13 @@ TR.app = (() => {
     { k: 'colorByMode', l: 'Colour by transport', t: 'check', lv: 'draw' },
     { t: 'html', h: '<div class="legend">' + ['walk', 'cycle', 'car', 'bus', 'train', 'subway', 'ferry'].map(m => `<span><i style="background:${TR.MODE_INFO[m].color}"></i>${TR.MODE_INFO[m].label}</span>`).join('') + '<span><i style="background:repeating-linear-gradient(90deg,#fff 0 4px,transparent 4px 7px)"></i>Flight</span></div>', show: S => S.colorByMode },
     { k: 'trailColor', l: 'Route colour', t: 'color', lv: 'draw', show: S => !S.colorByMode },
-    { k: 'marker', l: 'Marker', t: 'select', lv: 'draw', o: [['icon', 'Transport icon'], ['dot', 'Simple dot']] },
-    { k: 'markerSize', l: 'Marker size', t: 'range', min: .6, max: 2, step: .05, f: v => Math.round(v * 100) + '%', lv: 'draw' },
+    { k: 'marker', l: 'Marker', t: 'select', lv: 'draw', o: [['icon', 'Transport icon'], ['dot', 'Simple dot'], ['avatar', 'My picture (avatar)']] },
+    { t: 'html', h: '<div class="avup"><img id="av-prev" alt=""><div><label class="btn sm">Choose a picture…<input type="file" id="f-avatar" accept="image/*,.heic,.heif" hidden></label><div class="hint" id="av-hint">A selfie, logo, or a sticker with a see-through background.</div></div></div>', show: S => S.marker === 'avatar' },
+    { k: 'avatarShape', l: 'Shape', t: 'select', lv: 'draw', o: [['circle', 'Circle'], ['square', 'Rounded square'], ['free', 'As is (for see-through stickers)']], show: S => S.marker === 'avatar' },
+    { k: 'avatarRing', l: 'Ring colour shows the transport', t: 'check', lv: 'draw', show: S => S.marker === 'avatar' && S.avatarShape !== 'free' },
+    { k: 'avatarBadge', l: 'Small transport badge', t: 'check', lv: 'draw', show: S => S.marker === 'avatar' },
+    { k: 'avatarPlane', l: 'Show a plane instead while flying', t: 'check', lv: 'draw', show: S => S.marker === 'avatar' },
+    { k: 'markerSize', l: 'Marker size', t: 'range', min: .5, max: 3, step: .05, f: v => Math.round(v * 100) + '%', lv: 'draw' },
     { k: 'stopDots', l: 'Dots at stops', t: 'check', lv: 'draw' },
     { g: 'Titles & overlays' },
     { k: 'title', l: 'Opening title', t: 'text', lv: 'draw' },
@@ -228,7 +233,7 @@ TR.app = (() => {
     st.cam = TR.camera.build(st.M, st.P, st.S, st.zw, aspect());
     st.scene = {
       M: st.M, P: st.P, S: st.S, cam: st.cam, zones: st.zw,
-      getBitmap: TR.photos.getBitmap, chapterName, subtitle,
+      getBitmap: TR.photos.getBitmap, chapterName, subtitle, avatar: st.avatar,
     };
     st.v = Math.min(st.v, st.P.D);
     st.dirty = true;
@@ -699,6 +704,35 @@ TR.app = (() => {
     TR.tiles.onLoad = () => { st.dirty = true; if ($('#dlg-map').open) requestAnimationFrame(drawZoneMap); };
   }
 
+  /* ----- avatar marker ----- */
+  async function setAvatarFromBlob(blob, name) {
+    let bmp;
+    try { bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' }); }
+    catch (e) {
+      if (typeof HeicTo === 'undefined') throw e;
+      bmp = await HeicTo({ blob, type: 'bitmap' });
+    }
+    // keep a small square-ish copy (transparency kept) so it can be remembered between sessions
+    const s = Math.min(1, 384 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas'); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height); bmp.close && bmp.close();
+    st.S.avatarData = c.toDataURL('image/png');
+    if (st.S.avatarData.length > 400000) st.S.avatarData = c.toDataURL('image/webp', .9);
+    await loadAvatar();
+    st.S.marker = 'avatar'; const sel = document.querySelector('[data-k="marker"]'); if (sel) { sel.value = 'avatar'; sel.dispatchEvent(new Event('input', { bubbles: true })); }
+    save();
+  }
+  async function loadAvatar() {
+    if (!st.S.avatarData) { st.avatar = null; return; }
+    try {
+      const b = await (await fetch(st.S.avatarData)).blob();
+      st.avatar = await createImageBitmap(b);
+      const im = $('#av-prev'); if (im) im.src = st.S.avatarData;
+      if (st.scene) st.scene.avatar = st.avatar;
+      st.dirty = true;
+    } catch (e) { st.avatar = null; }
+  }
+
   /* ----- route fixer ----- */
   const fx = { day: null, x: .5, y: .5, z: 10, sel: new Set(), drag: null, hl: -1 };
   const dayRange = dk => { const a = Date.parse(dk + 'T00:00:00Z'); return [a - TR.time.offAt(a) * 60000, a + 864e5 - TR.time.offAt(a + 864e5) * 60000]; };
@@ -1068,6 +1102,12 @@ TR.app = (() => {
     });
     zoneMapEvents();
     fixerEvents();
+    document.addEventListener('change', async e => {
+      if (e.target.id !== 'f-avatar' || !e.target.files[0]) return;
+      const f = e.target.files[0]; e.target.value = '';
+      try { await setAvatarFromBlob(f, f.name); $('#av-hint').textContent = 'Looking good. Change the size with “Marker size”.'; }
+      catch (err) { $('#av-hint').innerHTML = '<span class="bad">Couldn’t open that picture.</span>'; }
+    });
 
     // drag a photo card in the preview to place it
     const toCanvas = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height }; };
@@ -1097,6 +1137,7 @@ TR.app = (() => {
     buildControls($('#ctl-photos'), PHOTO);
     buildControls($('#ctl-privacy'), PRIV);
     deriveRes();
+    loadAvatar();
     bind(); renderZones(); refreshMusic();
     if (location.protocol === 'file:') $('#yt-url').placeholder = 'Paste a YouTube link (needs the launcher)';
     requestAnimationFrame(loop);

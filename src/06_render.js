@@ -202,6 +202,7 @@ TR.render = (() => {
     const k2 = Math.min(M.n - 1, k + 1);
     const [x2, y2] = proj(M.X[k2], M.Y[k2]), [x1, y1] = proj(M.X[k], M.Y[k]);
     const col = MI[mode].color;
+    if (S.marker === 'avatar' && scene.avatar && !(mode === 'flight' && S.avatarPlane)) { drawAvatar(ctx, scene, x, y, mode, uiS, v, Math.atan2(y2 - y1, x2 - x1)); return; }
     if (mode === 'flight') {
       const ang = Math.atan2(y2 - y1, x2 - x1) + Math.PI / 2;
       drawPlane(ctx, x, y, ang, 1.9 * uiS * (+S.markerSize || 1), '#fff', 'rgba(15,18,26,.85)');
@@ -223,6 +224,48 @@ TR.render = (() => {
       ctx.font = `${Math.round(R * 1.05)}px ${EMOJI}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillStyle = '#000';
       ctx.fillText(MI[mode].icon, x, y + R * .06);
+    }
+    ctx.restore();
+  }
+
+  // the user's own picture as the position marker
+  function drawAvatar(ctx, scene, x, y, mode, uiS, v, heading) {
+    const S = scene.S, img = scene.avatar, shape = S.avatarShape || 'circle';
+    const R = 30 * uiS * (+S.markerSize || 1);
+    const col = mode === 'stop' || mode === 'other' || mode === 'gap' ? '#ff5a4e' : MI[mode].color;
+    const ringCol = S.avatarRing ? col : '#fff';
+    const pulse = .5 + .5 * Math.sin(v * 4);
+    ctx.save();
+    if (shape !== 'free') {
+      // soft pulse behind, then a ring, then the picture clipped to the shape
+      ctx.fillStyle = col + '40';
+      ctx.beginPath(); ctx.arc(x, y, R * (1.28 + .18 * pulse), 0, 7); ctx.fill();
+      const path = r => { ctx.beginPath(); if (shape === 'square') rr(ctx, x - r, y - r, r * 2, r * 2, r * .32); else ctx.arc(x, y, r, 0, 7); };
+      ctx.shadowColor = 'rgba(0,0,0,.4)'; ctx.shadowBlur = 10 * uiS; ctx.shadowOffsetY = 3 * uiS;
+      ctx.fillStyle = ringCol; path(R); ctx.fill();
+      ctx.shadowColor = 'transparent';
+      const inner = R - Math.max(3, 4.5 * uiS * Math.min(1.6, +S.markerSize || 1));
+      ctx.save(); path(inner); ctx.clip();
+      const s = Math.max(inner * 2 / img.width, inner * 2 / img.height);
+      ctx.drawImage(img, x - img.width * s / 2, y - img.height * s / 2, img.width * s, img.height * s);
+      ctx.restore();
+    } else {
+      // cut-out picture (e.g. a sticker with transparency): draw as is, with a ground shadow
+      const s = R * 2.3 / Math.max(img.width, img.height), w = img.width * s, h = img.height * s;
+      ctx.fillStyle = 'rgba(0,0,0,.22)'; ctx.beginPath(); ctx.ellipse(x, y + 2 * uiS, w * .32, w * .1, 0, 0, 7); ctx.fill();
+      ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = 8 * uiS; ctx.shadowOffsetY = 3 * uiS;
+      const bob = Math.sin(v * 5) * R * .04;
+      ctx.drawImage(img, x - w / 2, y - h + R * .15 + bob, w, h);
+      ctx.shadowColor = 'transparent';
+    }
+    // little transport badge
+    if (S.avatarBadge && mode !== 'stop' && mode !== 'other' && mode !== 'gap') {
+      const br = R * .42, bx = x + R * .74, by = shape === 'free' ? y - R * .2 : y + R * .74;
+      ctx.fillStyle = '#fff'; ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = 5 * uiS;
+      ctx.beginPath(); ctx.arc(bx, by, br, 0, 7); ctx.fill(); ctx.shadowColor = 'transparent';
+      ctx.lineWidth = Math.max(1.5, 2.5 * uiS); ctx.strokeStyle = col; ctx.stroke();
+      if (mode === 'flight') drawPlane(ctx, bx, by, heading + Math.PI / 2, br / 15, '#222', '#222');
+      else { ctx.font = `${Math.round(br * 1.15)}px ${EMOJI}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#000'; ctx.fillText(MI[mode].icon, bx, by + br * .06); }
     }
     ctx.restore();
   }
