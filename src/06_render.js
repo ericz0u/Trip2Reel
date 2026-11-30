@@ -34,10 +34,15 @@ TR.render = (() => {
     // photos: decide where the card goes, then slide the map so the route stays in the open
     scene._cards = [];
     const act = activePhotos(scene, v);
-    for (const a of act) a.lay = layout(a.e, scene, W, H, uiS, pos, hidden);
+    for (const a of act) {
+      a.lay = layout(a.e, scene, W, H, uiS);
+      // the card the viewer is looking at right now decides where the map makes room
+      let li = 0; a.e.items.forEach((it, i) => { if (v >= it.vs) li = i; });
+      a.rect = a.lay.rects[li];
+    }
     const lead = act.reduce((b, a) => (!b || a.k > b.k ? a : b), null);
     if (lead && S.photoMakeRoom !== false && S.style === 'follow' && !hidden && S.photoStyle !== 'center') {
-      const r = lead.lay.rect, m = Math.min(W, H) * .06;
+      const r = lead.rect, m = Math.min(W, H) * .06;
       const mx = (pos.x - cam.x) * Sc + W / 2, my = (pos.y - cam.y) * Sc + H / 2;
       if (mx > r.x - m && mx < r.x + r.w + m && my > r.y - m && my < r.y + r.h + m) {
         const strips = [
@@ -254,28 +259,30 @@ TR.render = (() => {
     return { cs: cs * f, w: w * f + m * .03, h: h * f + m * .03 }; // + room for stacked cards
   }
 
-  function groupPlacement(e) {
-    for (const it of e.items) if (it.p.pos || (it.p.place && it.p.place !== 'auto')) return it.p;
-    return null;
-  }
-
-  function layout(e, scene, W, H, uiS, pos, hidden) {
-    const S = scene.S, own = groupPlacement(e);
-    const key = [W, H, S.photoPos, S.photoSize, S.photoStyle, S.hudDate, own && JSON.stringify([own.pos, own.place])].join('|');
+  // group layout: where photos without their own position go; each photo may override it
+  function layout(e, scene, W, H, uiS) {
+    const S = scene.S;
+    const own = e.items.map(it => JSON.stringify([it.p.pos, it.p.place])).join();
+    const key = [W, H, S.photoPos, S.photoSize, S.photoStyle, S.hudDate, own].join('|');
     if (e._lay && e._lay.key === key) return e._lay;
     const m = Math.min(W, H), pad = m * .04, sz = groupSize(e, S, W, H);
     const rectFor = (fx, fy) => ({ x: pad + fx * (W - 2 * pad - sz.w), y: pad + fy * (H - 2 * pad - sz.h), w: sz.w, h: sz.h });
     let rect, slot = null;
     if (S.photoStyle === 'center') rect = rectFor(.5, .5);
-    else if (own && own.pos) {
-      rect = { x: own.pos.fx * W - sz.w / 2, y: own.pos.fy * H - sz.h / 2, w: sz.w, h: sz.h };
-      rect.x = U.clamp(rect.x, 0, W - sz.w); rect.y = U.clamp(rect.y, 0, H - sz.h);
-    } else {
-      const want = (own && own.place) || S.photoPos || 'auto';
+    else {
+      const want = S.photoPos || 'auto';
       if (want !== 'auto' && SLOTS[want]) { slot = want; rect = rectFor(...SLOTS[want]); }
       else { slot = bestSlot(e, scene, W, H, uiS, sz, rectFor); rect = rectFor(...SLOTS[slot]); }
     }
-    return (e._lay = { key, rect, slot, cs: sz.cs });
+    // per-photo rectangles (dragged position or chosen slot), else the group's
+    const rects = e.items.map(it => {
+      const p = it.p;
+      if (S.photoStyle === 'center') return rect;
+      if (p.pos) return { x: U.clamp(p.pos.fx * W - sz.w / 2, 0, W - sz.w), y: U.clamp(p.pos.fy * H - sz.h / 2, 0, H - sz.h), w: sz.w, h: sz.h };
+      if (p.place && p.place !== 'auto' && SLOTS[p.place]) return rectFor(...SLOTS[p.place]);
+      return rect;
+    });
+    return (e._lay = { key, rect, rects, slot, cs: sz.cs });
   }
 
   // score each slot by how much of the route / marker / overlays it would hide
@@ -321,41 +328,52 @@ TR.render = (() => {
     for (const { e, lay } of act) {
       if (v < e.v0 - .05) continue;
       const out = U.clamp((v - e.v1) / .45, 0, 1);
-      const vis = e.items.filter(it => v >= it.vs).slice(-4);
-      if (!vis.length) continue;
-      const r = lay.rect, cx = r.x + r.w / 2, cy = r.y + r.h / 2, cs = lay.cs;
-      // pin + leader line to the nearest edge of the card
-      const ph0 = e.items[0].p, cam = scene._lastCam;
-      let [px, py] = proj(ph0.px + Math.round(cam.x - ph0.px), ph0.py);
-      const pinOn = px > 0 && py > 0 && px < W && py < H && !(px > r.x && px < r.x + r.w && py > r.y && py < r.y + r.h);
       const inA0 = U.clamp((v - e.v0) / .35, 0, 1);
-      if (pinOn && S.photoStyle !== 'center') {
-        const ex = U.clamp(px, r.x + m * .02, r.x + r.w - m * .02), ey = U.clamp(py, r.y + m * .02, r.y + r.h - m * .02);
-        ctx.globalAlpha = inA0 * (1 - out);
-        ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.lineWidth = 2.5 * uiS;
-        ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = 4 * uiS;
-        ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(ex, ey); ctx.stroke();
-        ctx.shadowColor = 'transparent';
-        ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(px, py, 6 * uiS, 0, 7); ctx.fill();
-        ctx.fillStyle = '#ff5a4e'; ctx.beginPath(); ctx.arc(px, py, 3.5 * uiS, 0, 7); ctx.fill();
-      }
-      if (S.photoStyle === 'center') { ctx.globalAlpha = .45 * inA0 * (1 - out); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); }
-      // gentle entrance: fade + slide in from the side the card sits on
-      const dirX = Math.sign(cx - W / 2), dirY = Math.sign(cy - H / 2);
-      vis.forEach((it, idx) => {
-        const depth = vis.length - 1 - idx; // 0 = top
-        const inA = U.clamp((v - it.vs) / .4, 0, 1), ease = 1 - (1 - inA) ** 3;
-        const slide = (1 - ease) * m * .05 + out * m * .03;
-        const rot = (it.p.rot ?? 0) * (depth ? 1 : .35) + depth * .035 * (idx % 2 ? 1 : -1);
-        ctx.save();
-        ctx.globalAlpha = Math.min(inA * 1.6, 1) * (1 - out) * (depth ? .95 : 1);
-        ctx.translate(cx - depth * m * .012 * (dirX || 1) + dirX * slide, cy - depth * m * .01 + dirY * slide * .6);
-        ctx.rotate(rot); const sc = (.94 + .06 * ease) * (1 - depth * .03); ctx.scale(sc, sc);
-        card(ctx, it.p, cs, uiS, scene, S.photoStyle);
-        ctx.restore();
+      if (S.photoStyle === 'center') { ctx.globalAlpha = .45 * inA0 * (1 - out); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+      // photos that share a rectangle stack; photos placed apart get their own card
+      const buckets = new Map();
+      e.items.forEach((it, i) => {
+        if (v < it.vs) return;
+        const r = lay.rects[i], k = Math.round(r.x) + ',' + Math.round(r.y);
+        if (!buckets.has(k)) buckets.set(k, { r, items: [] });
+        buckets.get(k).items.push(it);
       });
-      ctx.globalAlpha = 1;
-      scene._cards.push({ x: r.x, y: r.y, w: r.w, h: r.h, e });
+      const ph0 = e.items[0].p, cam = scene._lastCam;
+      const [px, py] = proj(ph0.px + Math.round(cam.x - ph0.px), ph0.py);
+      for (const { r, items } of buckets.values()) {
+        const vis = items.slice(-4);
+        const cx = r.x + r.w / 2, cy = r.y + r.h / 2, cs = lay.cs;
+        const tIn = U.clamp((v - items[0].vs) / .35, 0, 1);
+        // pin + leader line to the nearest edge of the card
+        const pinOn = px > 0 && py > 0 && px < W && py < H && !(px > r.x && px < r.x + r.w && py > r.y && py < r.y + r.h);
+        if (pinOn && S.photoStyle !== 'center') {
+          const ex = U.clamp(px, r.x + m * .02, r.x + r.w - m * .02), ey = U.clamp(py, r.y + m * .02, r.y + r.h - m * .02);
+          ctx.globalAlpha = tIn * (1 - out);
+          ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.lineWidth = 2.5 * uiS;
+          ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = 4 * uiS;
+          ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(ex, ey); ctx.stroke();
+          ctx.shadowColor = 'transparent';
+          ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(px, py, 6 * uiS, 0, 7); ctx.fill();
+          ctx.fillStyle = '#ff5a4e'; ctx.beginPath(); ctx.arc(px, py, 3.5 * uiS, 0, 7); ctx.fill();
+        }
+        // gentle entrance: fade + slide in from the side the card sits on
+        const dirX = Math.sign(cx - W / 2), dirY = Math.sign(cy - H / 2);
+        vis.forEach((it, idx) => {
+          const depth = vis.length - 1 - idx; // 0 = top
+          const inA = U.clamp((v - it.vs) / .4, 0, 1), ease = 1 - (1 - inA) ** 3;
+          const slide = (1 - ease) * m * .05 + out * m * .03;
+          const rot = (it.p.rot ?? 0) * (depth ? 1 : .35) + depth * .035 * (idx % 2 ? 1 : -1);
+          ctx.save();
+          ctx.globalAlpha = Math.min(inA * 1.6, 1) * (1 - out) * (depth ? .95 : 1);
+          ctx.translate(cx - depth * m * .012 * (dirX || 1) + dirX * slide, cy - depth * m * .01 + dirY * slide * .6);
+          ctx.rotate(rot); const sc = (.94 + .06 * ease) * (1 - depth * .03); ctx.scale(sc, sc);
+          card(ctx, it.p, cs, uiS, scene, S.photoStyle);
+          ctx.restore();
+        });
+        ctx.globalAlpha = 1;
+        // the top card is what a drag picks up
+        scene._cards.push({ x: r.x, y: r.y, w: r.w, h: r.h, e, it: vis[vis.length - 1], n: items.length });
+      }
     }
   }
 

@@ -82,10 +82,10 @@ TR.app = (() => {
     { k: 'photoStyle', l: 'Style', t: 'select', lv: 'draw', o: [['polaroid', 'Polaroid pinned to the map'], ['clean', 'Clean card pinned to the map'], ['center', 'Large, centred']] },
     { k: 'photoPos', l: 'Position', t: 'select', lv: 'draw', o: [['auto', 'Automatic: away from the route'], ['r', 'Right'], ['l', 'Left'], ['t', 'Top'], ['b', 'Bottom'], ['tr', 'Top right'], ['tl', 'Top left'], ['br', 'Bottom right'], ['bl', 'Bottom left']], show: S => S.photoStyle !== 'center' },
     { k: 'photoMakeRoom', l: 'Slide the map aside so the route stays visible', t: 'check', lv: 'draw', show: S => S.photoStyle !== 'center' },
-    { t: 'html', h: '<div class="hint">Tip: pause on a photo in the preview and drag it anywhere. That spot sticks for that photo, and each photo’s position can also be set in the list below.</div>', show: S => S.photoStyle !== 'center' },
+    { t: 'html', h: '<div class="hint">Tip: pause on a photo in the preview and drag it anywhere. Photos taken close together stack up; dragging moves just the top one, so you can pull a stack apart. Each photo’s position can also be set in the list below.</div>', show: S => S.photoStyle !== 'center' },
     { k: 'photoSize', l: 'Size', t: 'range', min: .6, max: 1.8, step: .05, f: v => Math.round(v * 100) + '%', lv: 'draw' },
     { k: 'keepPins', l: 'Leave photo pins on map', t: 'check', lv: 'draw' },
-    { k: 'photoGroupMin', l: 'Group photos within', t: 'range', min: 1, max: 120, step: 1, f: v => v + ' min', lv: 'pace' },
+    { k: 'photoGroupMin', l: 'Stack photos within', t: 'range', min: 0, max: 120, step: 1, f: v => +v ? v + ' min' : 'Never', lv: 'pace' },
     { k: 'photoGps', l: 'Use photo GPS when present', t: 'check', lv: 'pace' },
     { k: 'photoShift', l: 'Camera clock fix', t: 'range', min: -14, max: 14, step: .5, f: v => (v > 0 ? '+' : '') + v + ' h', lv: 'pace' },
   ];
@@ -689,11 +689,10 @@ TR.app = (() => {
       const p = TR.photos.list.find(p => p.id === id); if (!p) return;
       if (e.target.dataset.ppos) {
         if (e.target.value === 'custom') return;
-        // a position applies to the photo's whole group on screen
         const ev = st.P.events.find(ev => ev.items.some(it => it.p === p));
-        for (const it of ev ? ev.items : [{ p }]) { delete it.p.pos; it.p.place = e.target.value; }
+        delete p.pos; p.place = e.target.value;
         st.dirty = true; renderPhotos();
-        if (ev) seek(ev.v0 + .6);
+        if (ev) seek(ev.items.find(it => it.p === p).ve - .1);
       }
       else if (e.target.dataset.cap) { p.caption = e.target.value; st.dirty = true; }
       else { p.enabled = e.target.checked; rebuildPace(); }
@@ -802,7 +801,8 @@ TR.app = (() => {
       if (!pdrag) { cv.style.cursor = cardAt(p) ? 'grab' : ''; return; }
       pdrag.moved = true;
       const fx = U.clamp((p.x - pdrag.dx) / cv.width, 0, 1), fy = U.clamp((p.y - pdrag.dy) / cv.height, 0, 1);
-      for (const it of pdrag.c.e.items) { it.p.pos = { fx, fy }; delete it.p.place; }
+      // move only the photo on top, so a stack can be pulled apart
+      pdrag.c.it.p.pos = { fx, fy }; delete pdrag.c.it.p.place;
       st.dirty = true;
     });
     const endDrag = () => { if (!pdrag) return; cv.style.cursor = 'grab'; if (pdrag.moved) renderPhotos(); pdrag = null; };

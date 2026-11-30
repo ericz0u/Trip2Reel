@@ -30,6 +30,9 @@ WORKFLOW
                   was wrong. Photos sit to the side, away from your route,
                   and the map slides over to make room. Pause on a photo in
                   the preview and drag it to put it anywhere you like.
+                  Photos taken close together stack up; dragging moves the
+                  top one, so you can pull a stack apart (or set "Stack
+                  photos within" to Never).
   4. Music tab    Upload MP3/M4A/WAV or paste a YouTube link. Drag songs on the
                   timeline at the bottom; drag the edges to trim.
                   Note: YouTube songs play in the preview only. They can't be

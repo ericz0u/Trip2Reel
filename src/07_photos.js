@@ -137,7 +137,7 @@ TR.photos = (() => {
   }
 
   function groups(S) {
-    const gap = (+S.photoGroupMin || 20) * 60000, out = [];
+    const gap = +(S.photoGroupMin ?? 20) * 60000, out = [];
     const L = list.filter(p => p.enabled && p.inRange).sort((a, b) => a.t - b.t);
     for (const p of L) {
       const g = out[out.length - 1];
